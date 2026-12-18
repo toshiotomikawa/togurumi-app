@@ -48,9 +48,10 @@ internal object Vocabulary {
     private val modifierOfStitch = Regex("""\b(inc|dec)\s+de\s+(sc|hdc|dc|tr|pb|mpa|pa|pad)\b""")
 
     private const val ST = """(?:sts?|stitch(?:es)?|pontos?|pts?|sc|pb|ch|corr)"""
+    private const val TYPED = """(?:sc|pb|ch|corr|hdc|mpa|dc|pa|tr|trc|pad|slst|pbx)s?"""
 
     /**
-     * Places in the fabric, rewritten to markers: @MR, @ONE, @NEXT_N, @AROUND, @EACH, @JOIN.
+     * Places in the fabric, rewritten to markers: @MR, @ONE, @SAME, @NEXT_N, @AROUND, @EACH, @JOIN, @TYPED, @FROM_HOOK.
      * @EACH says the number is per stitch ("2 sc in each st"); with @AROUND a number is ambiguous.
      * The markers are upper case so that no later rule matches them again. Order matters.
      */
@@ -62,12 +63,17 @@ internal object Vocabulary {
         """\bto\s+(?:the\s+)?first\s+$ST\b""" to " @JOIN ",
         """\bno\s+primeiro\s+$ST\b""" to " @JOIN ",
         """\b(?:to\s+)?(?:join(?:ed)?|fechar|feche|fecha|unir|una)\b""" to " @JOIN ",
+        // "Sl st in first sc" joins the round, whatever the stitch is called.
+        """\bslst\s+(?:in|into|no|na)\s+(?:the\s+)?(?:first|primeir[oa])\s+$TYPED\b""" to " slst @JOIN ",
+        // A place named by stitch type ("in each sc", "no próximo pb"): the type is not tracked, so the place is not read.
+        """\b(?:in|into|no|na|nos|nas|em|num|numa)\s+(?:(?:the|each|every|of|next|same|remaining|rem|last|first|following|cada|todos|todas|os|as|o|a|um|uma|dos|das|proxim[oa]s?|mesm[oa]|restantes?|ultim[oa]|primeir[oa]|\d+)\s+){0,5}$TYPED\b""" to " @TYPED ",
         """\b(?:in|into)\s+(?:each\s+of\s+)?(?:the\s+)?next\s+(\d+)(?:\s+$ST)?\b""" to " @NEXT_$1 ",
         """\b(?:em\s+cada\s+um\s+dos|nos|nas)\s+proxim[oa]s\s+(\d+)(?:\s+$ST)?\b""" to " @NEXT_$1 ",
         """\b(?:em\s+cada\s+um\s+dos|nos|nas)\s+(\d+)\s+proxim[oa]s(?:\s+$ST)?\b""" to " @NEXT_$1 ",
-        """\b(?:in|into)\s+(?:the\s+)?(?:same|next|one|a|last|first|following)\s+$ST\b""" to " @ONE ",
-        """\b(?:in|into)\s+(?:the\s+)?same\b""" to " @ONE ",
-        """\b(?:no|na|em|num|numa)\s+(?:mesm[oa]|proxim[oa]|um|uma|1|ultim[oa]|primeir[oa])\s+(?:so\s+)?$ST\b""" to " @ONE ",
+        """\b(?:in|into)\s+(?:the\s+)?same(?:\s+$ST)?\b""" to " @SAME ",
+        """\b(?:no|na|em|num|numa)\s+mesm[oa]\s+(?:so\s+)?$ST\b""" to " @SAME ",
+        """\b(?:in|into)\s+(?:the\s+)?(?:next|one|a|last|first|following)\s+$ST\b""" to " @ONE ",
+        """\b(?:no|na|em|num|numa)\s+(?:proxim[oa]|um|uma|1|ultim[oa]|primeir[oa])\s+(?:so\s+)?$ST\b""" to " @ONE ",
         """\bno\s+ponto\s+seguinte\b""" to " @ONE ",
         """\b(?:in|into)\s+(?:each|every)\s+(?:of\s+the\s+)?(?:remaining|rem)\s+$ST\b""" to " @EACH ",
         """\b(?:in|into)\s+(?:the\s+)?(?:remaining|rem)\s+$ST\b""" to " @AROUND ",

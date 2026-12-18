@@ -31,6 +31,8 @@ internal sealed interface Place {
     data object MagicRing : Place
     /** All the stitches of the run go into one stitch: "2 sc in next st". */
     data object OneStitch : Place
+    /** "In the same st": the stitch the run before went into, so no stitch of the round before is used up. */
+    data object Same : Place
     /** "In next 3 sts". */
     data class Next(val stitches: Int) : Place
     /** "Around", "em volta", "in the remaining sts": every stitch not yet worked. A number with it is ambiguous. */
@@ -42,6 +44,8 @@ internal sealed interface Place {
 internal sealed interface Repeat {
     data class Times(val n: Int) : Repeat
     data object Around : Repeat
+    /** "(sc, dc) in each st": the whole group goes into every stitch not yet worked. */
+    data object Each : Repeat
 }
 
 /** The largest number read from a pattern. Anything above it is not a real count and is set aside for review. */
@@ -64,14 +68,15 @@ internal object RoundInstructions {
             stitches.any { it is RepeatGroup && unclearRepeat(it.items) }
     }
 
-    // "*sc, inc* x6" and "*sc, inc; repeat from * 5 more times" become brackets.
+    // "*sc, inc* x6" and "*sc, inc; repeat from * 5 more times" become brackets; the second must say how often.
+    private const val STAR_REPEAT = "@REP_FROM_STAR"
     private val repeatFromStar = Regex(
         """\*([^*]*?)[\s,;.]*\b(?:rep(?:eat)?|repetir|repita|repete)\s+(?:from|desde|a\s+partir)\s*(?:do|de)?\s*\*""",
     )
     private val starPair = Regex("""\*([^*]+)\*""")
 
     private fun convertAsterisks(s: String): String {
-        val converted = repeatFromStar.replace(s) { "(${it.groupValues[1]})" }
+        val converted = repeatFromStar.replace(s) { "(${it.groupValues[1]}) $STAR_REPEAT " }
         return starPair.replace(converted) { "(${it.groupValues[1]})" }
     }
 
@@ -128,7 +133,12 @@ internal object RoundInstructions {
         if (text.isEmpty() || text[0] !in "([{") return parseRun(item)
         val close = matchingBracket(text) ?: return listOf(Unreadable(item))
         val inner = parseSequence(text.substring(1, close))
-        val (written, rest) = parseRepeat(text.substring(close + 1).trim()) ?: return listOf(Unreadable(item))
+        var after = text.substring(close + 1).trim()
+        val fromStar = after.startsWith(STAR_REPEAT)
+        if (fromStar) after = after.removePrefix(STAR_REPEAT).trim()
+        val (written, rest) = parseRepeat(after) ?: return listOf(Unreadable(item))
+        // "*sc, inc; repeat from *" with no "around" or "5 more times": how often is not written.
+        if (fromStar && written == null) return listOf(Unreadable(item))
         // "2x (sc, inc) x2": a count on both sides may mean 2 or 4 repeats, so it is not read.
         if (prefix != null && written != null) return listOf(Unreadable(item))
         val group = RepeatGroup(inner, written ?: Repeat.Times(prefix ?: 1))
@@ -159,7 +169,8 @@ internal object RoundInstructions {
         Regex("""^$REP?\s*mais\s+(\d+)\s+vez(?:es)?\b""") to { n -> Repeat.Times(n + 1) },
         Regex("""^$REP?\s*(\d+)\s*(?:x|times|vezes|vez)\b""") to { n -> Repeat.Times(n) },
     )
-    private val repeatAround = Regex("""^$REP?\s*@(?:AROUND|EACH)\b""")
+    private val repeatAround = Regex("""^$REP?\s*@AROUND\b""")
+    private val repeatEach = Regex("""^$REP?\s*@EACH\b""")
 
     /** The repeat written after a group, or null when its number is not a real count. */
     private fun parseRepeat(after: String): Pair<Repeat?, String>? {
@@ -169,6 +180,7 @@ internal object RoundInstructions {
             return make(n) to after.substring(m.range.last + 1)
         }
         repeatAround.find(after)?.let { return Repeat.Around to after.substring(it.range.last + 1) }
+        repeatEach.find(after)?.let { return Repeat.Each to after.substring(it.range.last + 1) }
         return null to after
     }
 
@@ -191,8 +203,8 @@ internal object RoundInstructions {
         data class Unknown(val word: String) : Token
         /** A number above [MAX_QUANTITY]. */
         data object TooBig : Token
-        /** "In 2nd ch from hook": chains are skipped, which this parser does not count. */
-        data object FromHook : Token
+        /** "In 2nd ch from hook" (chains skipped) or "in each sc" (a place by stitch type): not counted by this parser. */
+        data object Unsupported : Token
     }
 
     private fun tokenize(item: String): List<Token> {
@@ -206,10 +218,11 @@ internal object RoundInstructions {
                 word.startsWith("@NEXT_") -> readQuantity(word.removePrefix("@NEXT_"))?.let { Token.Mark(Place.Next(it)) } ?: Token.TooBig
                 word == "@MR" -> Token.Mark(Place.MagicRing)
                 word == "@ONE" -> Token.Mark(Place.OneStitch)
+                word == "@SAME" -> Token.Mark(Place.Same)
                 word == "@AROUND" -> Token.Mark(Place.Around)
                 word == "@EACH" -> Token.Mark(Place.Each)
                 word == "@JOIN" -> Token.Join
-                word == "@FROM_HOOK" -> Token.FromHook
+                word == "@FROM_HOOK" || word == "@TYPED" -> Token.Unsupported
                 word in Vocabulary.increase -> Token.Inc
                 word in Vocabulary.decrease -> Token.Dec
                 word in Vocabulary.ignorable -> Token.Skip
@@ -248,7 +261,7 @@ internal object RoundInstructions {
         if (brackets.containsMatchIn(item)) return listOf(Unreadable(item))
         val tokens = tokenize(item)
         val meaningful = tokens.filter { it != Token.Skip }
-        if (Token.TooBig in meaningful || Token.FromHook in meaningful) return listOf(Unreadable(item))
+        if (Token.TooBig in meaningful || Token.Unsupported in meaningful) return listOf(Unreadable(item))
         if (meaningful.none(::isKeyword)) {
             // Only words with no count, a magic ring or a join may stand alone; "em todos os pontos" alone says where, not what.
             val standalone = meaningful.all { it == Token.Join || it == Token.Mark(Place.MagicRing) }
@@ -335,6 +348,9 @@ internal class Tally(val available: Int?) {
     val problems = mutableListOf<String>()
     var needsPrevious = false
 
+    /** True when part of the count was worked out from the stitches of the round before (around, each, remaining, same). */
+    var usedPrevious = false
+
     /** Items counted so far; past [MAX_STEPS] the round is too large to be real and counting stops. */
     private var steps = 0
     private var tooLarge = false
@@ -395,6 +411,7 @@ internal class Tally(val available: Int?) {
                     needsPrevious = true
                     return
                 }
+                usedPrevious = true
                 if (left <= 0) {
                     problems += "Não sobrou ponto da volta anterior para repetir o grupo em volta"
                     return
@@ -405,6 +422,27 @@ internal class Tally(val available: Int?) {
                     return
                 }
                 repeatCounted(left / once.consumed, group.items)
+            }
+            Repeat.Each -> {
+                val left = remaining
+                if (left == null) {
+                    needsPrevious = true
+                    return
+                }
+                usedPrevious = true
+                if (left <= 0) {
+                    problems += "Não sobrou ponto da volta anterior para trabalhar o grupo em cada ponto"
+                    return
+                }
+                val once = Tally(null).also { it.evaluate(group.items) }
+                if (once.needsPrevious || once.problems.isNotEmpty()) {
+                    problems += "Não entendi o grupo trabalhado em cada ponto"
+                    return
+                }
+                // The whole group goes into one stitch, so each repetition uses up exactly one stitch.
+                val before = consumed
+                repeatCounted(left, group.items)
+                consumed = Math.addExact(before, left)
             }
         }
     }
@@ -457,6 +495,16 @@ internal class Tally(val available: Int?) {
                 Kind.INCREASE -> increase(run.type, Math.multiplyExact(n, m))
                 Kind.DECREASE -> problems += "Diminuição em um só ponto não faz sentido"
             }
+            Place.Same -> {
+                if (consumed == 0 || run.kind != Kind.PLAIN) {
+                    problems += "Não entendi \"no mesmo ponto\" aqui; confira a volta"
+                    return
+                }
+                usedPrevious = true
+                val qty = Math.multiplyExact(n, m)
+                work(run.type, qty, qty)
+                increases = Math.addExact(increases, qty)
+            }
             is Place.Next -> {
                 val k = Math.multiplyExact(place.stitches, m)
                 when (run.kind) {
@@ -484,6 +532,7 @@ internal class Tally(val available: Int?) {
                     needsPrevious = true
                     return
                 }
+                usedPrevious = true
                 if (left <= 0 || m != 1) {
                     problems += "Não sobrou ponto da volta anterior para trabalhar em volta"
                     return

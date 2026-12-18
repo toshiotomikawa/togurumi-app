@@ -65,6 +65,9 @@ enum class FlagKind {
     /** The stitches the round produces disagree with the stated total. */
     TOTAL_MISMATCH,
 
+    /** The count was worked out from the round before ("around", "each", "remaining", "same") and no stated total confirms it. */
+    UNVERIFIED_COUNT,
+
     /** Part of the round could not be read; the counts hold only what was read. */
     UNREADABLE_INSTRUCTION,
 

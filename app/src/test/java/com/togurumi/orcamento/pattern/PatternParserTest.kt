@@ -567,4 +567,70 @@ class PatternParserTest {
         val r = last("R1: 2x (sc, inc) x2")
         assertTrue(FlagKind.UNREADABLE_INSTRUCTION in kinds(r))
     }
+
+    // Fourth audit, of b9c59e9: a place phrase must keep its meaning, not only be consumed.
+
+    @Test
+    fun `K1 a group in each stitch works the whole group into every stitch`() {
+        for (text in listOf("R1: 6 sc\nR2: (sc, dc) in each st (12)", "C1: 6 pb\nC2: (pb, pa) em cada ponto (12)")) {
+            val r = last(text)
+            assertEquals(text, StitchCounts.of(SINGLE_CROCHET to 6, DOUBLE_CROCHET to 6), r.worked)
+            assertClean(r)
+        }
+    }
+
+    @Test
+    fun `K1 control - a group around still fills the round`() {
+        val r = last("R1: 6 sc\nR2: (sc, inc) around (9)")
+        assertEquals(sc(9), r.worked)
+        assertClean(r)
+    }
+
+    @Test
+    fun `K2 the same stitch is not used up again`() {
+        for (text in listOf(
+            "R1: 6 sc\nR2: sc in next st, dc in same st, sc in remaining sts (7)",
+            "C1: 6 pb\nC2: pb no próximo ponto, pa no mesmo ponto, pb nos pontos restantes (7)",
+        )) {
+            val r = last(text)
+            assertEquals(text, StitchCounts.of(SINGLE_CROCHET to 6, DOUBLE_CROCHET to 1), r.worked)
+            assertClean(r)
+        }
+    }
+
+    @Test
+    fun `K3 a place named by stitch type is flagged`() {
+        for (text in listOf("R1: 3 sc, 3 dc\nR2: sc in each sc", "R1: 3 sc, 3 dc\nR2: sc in each ch")) {
+            val r = last(text)
+            assertTrue("$text: ${r.flags}", FlagKind.UNREADABLE_INSTRUCTION in kinds(r))
+        }
+    }
+
+    @Test
+    fun `K4 repeat from star with no extent is flagged`() {
+        for (text in listOf("R1: 6 sc\nR2: *sc, inc; repeat from *", "C1: 6 pb\nC2: *pb, aum; repita a partir de *")) {
+            val r = last(text)
+            assertTrue("$text: ${r.flags}", FlagKind.UNREADABLE_INSTRUCTION in kinds(r))
+        }
+    }
+
+    @Test
+    fun `K4 control - repeat from star with an extent counts`() {
+        assertEquals(sc(9), last("R1: 6 sc\nR2: *sc, inc; repeat from * around (9)").worked)
+        assertEquals(sc(9), last("R1: 6 sc\nR2: *sc, inc; rep from * 2 more times (9)").worked)
+    }
+
+    @Test
+    fun `net - a count taken from the round before with no stated total is unverified`() {
+        val r = last("R1: 6 sc in MR (6)\nR2: inc around")
+        assertEquals(sc(12), r.worked)
+        assertTrue("flags: ${r.flags}", r.needsReview)
+    }
+
+    @Test
+    fun `K3 guard - a slip stitch join into the first sc still reads`() {
+        val r = last("R1: 6 sc in MR (6)\nR2: inc around, sl st in first sc (12)")
+        assertEquals(StitchCounts.of(SINGLE_CROCHET to 12, SLIP_STITCH to 1), r.worked)
+        assertClean(r)
+    }
 }

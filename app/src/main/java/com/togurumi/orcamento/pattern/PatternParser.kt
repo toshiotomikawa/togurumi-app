@@ -178,6 +178,12 @@ object PatternParser {
                     "Não sei quantos pontos tem a volta anterior, então não contei o que é feito em volta",
                 )
             }
+            if (stated == null && tallies.any { it.usedPrevious }) {
+                flags += RoundFlag(
+                    FlagKind.UNVERIFIED_COUNT,
+                    "Sem total indicado, a contagem depende da volta anterior e não pôde ser conferida",
+                )
+            }
             tallies.flatMap { it.problems }.distinct().forEach { flags += RoundFlag(FlagKind.UNREADABLE_INSTRUCTION, it) }
 
             val perRound = tallies.map { StitchCounts.of(it.worked) }
