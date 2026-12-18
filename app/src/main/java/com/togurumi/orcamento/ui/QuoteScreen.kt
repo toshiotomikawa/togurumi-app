@@ -19,8 +19,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshots.SnapshotStateList
+import androidx.compose.runtime.toMutableStateList
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,13 +43,20 @@ private data class MaterialRow(val cost: String = "", val multiplier: String)
 
 private val numberKeyboard = KeyboardOptions(keyboardType = KeyboardType.Decimal)
 
+/** Keeps the material rows across rotation and activity recreation, flattened as cost, multiplier, cost, ... */
+private val rowsSaver = listSaver<SnapshotStateList<MaterialRow>, String>(
+    save = { rows -> rows.flatMap { listOf(it.cost, it.multiplier) } },
+    restore = { flat -> flat.chunked(2) { MaterialRow(it[0], it[1]) }.toMutableStateList() },
+)
+
 @Composable
 fun QuoteScreen(settings: PricingSettings = PricingSettings()) {
     val defaultMultiplier = settings.defaultMaterialMultiplier.toPlainString()
-    var hours by remember { mutableStateOf("") }
-    var rate by remember { mutableStateOf(settings.hourlyRate.toPlainString()) }
-    var discount by remember { mutableStateOf("") }
-    val rows = remember { mutableStateListOf(MaterialRow(multiplier = defaultMultiplier)) }
+    var hours by rememberSaveable { mutableStateOf("") }
+    var rate by rememberSaveable { mutableStateOf(settings.hourlyRate.toPlainString()) }
+    var discount by rememberSaveable { mutableStateOf("") }
+    val rows = rememberSaveable(saver = rowsSaver) { mutableStateListOf(MaterialRow(multiplier = defaultMultiplier)) }
+    val started = hours.isNotBlank() || rows.any { it.cost.isNotBlank() }
 
     val quote: Result<Quote> = runCatching {
         val items = rows.map {
@@ -95,10 +105,12 @@ fun QuoteScreen(settings: PricingSettings = PricingSettings()) {
 
         NumberField("Desconto (R$, opcional)", discount, { discount = it }, Modifier.fillMaxWidth())
 
-        quote.fold(
-            onSuccess = { Breakdown(it) },
-            onFailure = { Text(it.message ?: "Confira os valores", color = MaterialTheme.colorScheme.error) },
-        )
+        if (started) {
+            quote.fold(
+                onSuccess = { Breakdown(it) },
+                onFailure = { Text(it.message ?: "Confira os valores", color = MaterialTheme.colorScheme.error) },
+            )
+        }
     }
 }
 
@@ -127,6 +139,7 @@ private fun Breakdown(q: Quote) {
             Line("Valor exato", formatReais(q.exactTotal), bold = true)
             HorizontalDivider()
             Text("Para a cliente", style = MaterialTheme.typography.titleMedium)
+            if (q.discount.signum() > 0) Line("Desconto", "− " + formatReais(q.discount))
             Line("Preço", formatWholeReais(q.customerPrice), bold = true)
             Line("Sinal", formatReais(q.deposit))
             Line("Restante", formatReais(q.remainder))

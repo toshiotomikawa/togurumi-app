@@ -65,6 +65,57 @@ class PricingTest {
     }
 
     @Test
+    fun `discount comes off cents before rounding up`() {
+        // 87.42 - 0.50 = 86.92, shown as 87; deposit 43.50
+        val q = calculateQuote(
+            hours = bd("0"),
+            materials = listOf(MaterialItem(bd("70.38"), bd("1"))),
+            discount = bd("0.50"),
+        )
+        assertEquals(bd("86.92"), q.exactTotal)
+        assertEquals(bd("87"), q.customerPrice)
+        assertEquals(bd("43.50"), q.deposit)
+        assertEquals(bd("43.50"), q.remainder)
+    }
+
+    @Test
+    fun `fee rounds half up at a tie`() {
+        // base 0.05: fee 10 + 0.005 = 10.005, so 10.01
+        val q = calculateQuote(hours = bd("0"), materials = listOf(MaterialItem(bd("0.05"), bd("1"))))
+        assertEquals(bd("10.01"), q.customFee)
+    }
+
+    @Test
+    fun `non-default deposit percentage`() {
+        // 88 at 30%: 26.40 + 61.60
+        val q = calculateQuote(
+            hours = bd("0"),
+            materials = listOf(MaterialItem(bd("70.38"), bd("1"))),
+            settings = PricingSettings(depositPercent = bd("30")),
+        )
+        assertEquals(bd("88"), q.customerPrice)
+        assertEquals(bd("26.40"), q.deposit)
+        assertEquals(bd("61.60"), q.remainder)
+    }
+
+    @Test
+    fun `zero grams used costs nothing`() {
+        assertEquals(bd("0.00"), costByWeight(bd("24"), bd("100"), bd("0")))
+    }
+
+    @Test
+    fun `invalid settings are refused`() {
+        assertThrows(IllegalArgumentException::class.java) { PricingSettings(hourlyRate = bd("-15")) }
+        assertThrows(IllegalArgumentException::class.java) { PricingSettings(defaultMaterialMultiplier = bd("-1")) }
+        assertThrows(IllegalArgumentException::class.java) { PricingSettings(customFeeFixed = bd("-1")) }
+        assertThrows(IllegalArgumentException::class.java) { PricingSettings(customFeePercent = bd("-1")) }
+        assertThrows(IllegalArgumentException::class.java) { PricingSettings(depositPercent = bd("-1")) }
+        assertThrows(IllegalArgumentException::class.java) { PricingSettings(depositPercent = bd("150")) }
+        PricingSettings(depositPercent = bd("100"))
+        PricingSettings(depositPercent = bd("0"))
+    }
+
+    @Test
     fun `fractional hours and custom settings`() {
         val settings = PricingSettings(hourlyRate = bd("20"), customFeeFixed = bd("0"), customFeePercent = bd("0"))
         val q = calculateQuote(hours = bd("2.5"), materials = emptyList(), settings = settings)
@@ -93,6 +144,8 @@ class PricingTest {
         assertThrows(IllegalArgumentException::class.java) { calculateQuote(bd("1"), emptyList(), discount = bd("1000")) }
         assertThrows(IllegalArgumentException::class.java) { MaterialItem(bd("-1"), bd("3")) }
         assertThrows(IllegalArgumentException::class.java) { costByWeight(bd("24"), bd("0"), bd("57")) }
+        assertThrows(IllegalArgumentException::class.java) { costByWeight(bd("-24"), bd("100"), bd("57")) }
+        assertThrows(IllegalArgumentException::class.java) { costByWeight(bd("24"), bd("100"), bd("-57")) }
     }
 
     @Test

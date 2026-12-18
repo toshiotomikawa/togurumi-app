@@ -11,7 +11,15 @@ data class PricingSettings(
     val customFeeFixed: BigDecimal = BigDecimal("10"),
     val customFeePercent: BigDecimal = BigDecimal("10"),
     val depositPercent: BigDecimal = BigDecimal("50"),
-)
+) {
+    init {
+        require(hourlyRate.signum() >= 0) { "O valor da hora não pode ser negativo" }
+        require(defaultMaterialMultiplier.signum() >= 0) { "O multiplicador não pode ser negativo" }
+        require(customFeeFixed.signum() >= 0) { "A taxa fixa não pode ser negativa" }
+        require(customFeePercent.signum() >= 0) { "O percentual da taxa não pode ser negativo" }
+        require(depositPercent.signum() >= 0 && depositPercent <= HUNDRED) { "O sinal precisa ficar entre 0% e 100%" }
+    }
+}
 
 /** One material line: what it cost the maker, and the multiplier charged for it. */
 data class MaterialItem(val cost: BigDecimal, val multiplier: BigDecimal) {
@@ -45,7 +53,9 @@ private fun percentOf(value: BigDecimal, percent: BigDecimal) = value.multiply(p
 
 /** Cost of the grams used from a pack: 57 g of a 24.00 pack of 100 g costs 13.68. */
 fun costByWeight(packPrice: BigDecimal, packGrams: BigDecimal, gramsUsed: BigDecimal): BigDecimal {
+    require(packPrice.signum() >= 0) { "O preço do novelo não pode ser negativo" }
     require(packGrams.signum() > 0) { "O peso do novelo precisa ser maior que zero" }
+    require(gramsUsed.signum() >= 0) { "Os gramas usados não podem ser negativos" }
     return cents(packPrice.multiply(gramsUsed).divide(packGrams, MathContext.DECIMAL64))
 }
 
