@@ -1,0 +1,11 @@
+.claude/
+.gradle/
+.kotlin/
+.idea/
+build/
+local.properties
+*.apk
+*.iml
+AGENTS.md
+CLAUDE.md
+.agents/

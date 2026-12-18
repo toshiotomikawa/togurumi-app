@@ -1,0 +1,111 @@
+package com.togurumi.orcamento.pricing
+
+import java.math.BigDecimal
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Test
+
+class PricingTest {
+    private fun bd(s: String) = BigDecimal(s)
+
+    @Test
+    fun `57 g of a 24 BRL 100 g yarn costs 13_68, and 41_04 at 3x`() {
+        val cost = costByWeight(bd("24"), bd("100"), bd("57"))
+        assertEquals(bd("13.68"), cost)
+        assertEquals(bd("41.04"), materialPrice(MaterialItem(cost, bd("3"))))
+    }
+
+    @Test
+    fun `full formula with default settings`() {
+        // labour 4 h x 15 = 60.00; materials 13.68 x 3 = 41.04 and 5.00 x 2 = 10.00, so 51.04
+        // base 111.04; fee 10 + 11.104 = 21.10; total 132.14; customer 133; deposit 66.50
+        val q = calculateQuote(
+            hours = bd("4"),
+            materials = listOf(MaterialItem(bd("13.68"), bd("3")), MaterialItem(bd("5"), bd("2"))),
+        )
+        assertEquals(bd("60.00"), q.labour)
+        assertEquals(bd("51.04"), q.materials)
+        assertEquals(bd("111.04"), q.base)
+        assertEquals(bd("21.10"), q.customFee)
+        assertEquals(bd("132.14"), q.exactTotal)
+        assertEquals(bd("133"), q.customerPrice)
+        assertEquals(bd("66.50"), q.deposit)
+        assertEquals(bd("66.50"), q.remainder)
+    }
+
+    @Test
+    fun `87_42 shows as 88 with a 44 deposit`() {
+        // base 70.38; fee 10 + 7.038 = 17.04; exact 87.42
+        val q = calculateQuote(hours = bd("0"), materials = listOf(MaterialItem(bd("70.38"), bd("1"))))
+        assertEquals(bd("87.42"), q.exactTotal)
+        assertEquals(bd("88"), q.customerPrice)
+        assertEquals(bd("44.00"), q.deposit)
+        assertEquals(bd("44.00"), q.remainder)
+    }
+
+    @Test
+    fun `a whole total is not rounded up again`() {
+        // base 80; fee 18; 98.00 stays 98
+        val q = calculateQuote(hours = bd("0"), materials = listOf(MaterialItem(bd("80"), bd("1"))))
+        assertEquals(bd("98.00"), q.exactTotal)
+        assertEquals(bd("98"), q.customerPrice)
+    }
+
+    @Test
+    fun `discount comes off the exact total before rounding`() {
+        // 98.00 - 10.50 = 87.50, shown as 88
+        val q = calculateQuote(
+            hours = bd("0"),
+            materials = listOf(MaterialItem(bd("80"), bd("1"))),
+            discount = bd("10.50"),
+        )
+        assertEquals(bd("87.50"), q.exactTotal)
+        assertEquals(bd("88"), q.customerPrice)
+    }
+
+    @Test
+    fun `fractional hours and custom settings`() {
+        val settings = PricingSettings(hourlyRate = bd("20"), customFeeFixed = bd("0"), customFeePercent = bd("0"))
+        val q = calculateQuote(hours = bd("2.5"), materials = emptyList(), settings = settings)
+        assertEquals(bd("50.00"), q.labour)
+        assertEquals(bd("50.00"), q.exactTotal)
+        assertEquals(bd("50"), q.customerPrice)
+    }
+
+    @Test
+    fun `odd price splits the deposit into cents`() {
+        // 98 - 11 = 87.00, so 43.50 + 43.50
+        val q = calculateQuote(
+            hours = bd("0"),
+            materials = listOf(MaterialItem(bd("80"), bd("1"))),
+            discount = bd("11"),
+        )
+        assertEquals(bd("87"), q.customerPrice)
+        assertEquals(bd("43.50"), q.deposit)
+        assertEquals(bd("43.50"), q.remainder)
+    }
+
+    @Test
+    fun `invalid input is refused`() {
+        assertThrows(IllegalArgumentException::class.java) { calculateQuote(bd("-1"), emptyList()) }
+        assertThrows(IllegalArgumentException::class.java) { calculateQuote(bd("1"), emptyList(), discount = bd("-1")) }
+        assertThrows(IllegalArgumentException::class.java) { calculateQuote(bd("1"), emptyList(), discount = bd("1000")) }
+        assertThrows(IllegalArgumentException::class.java) { MaterialItem(bd("-1"), bd("3")) }
+        assertThrows(IllegalArgumentException::class.java) { costByWeight(bd("24"), bd("0"), bd("57")) }
+    }
+
+    @Test
+    fun `money formats in Brazilian style`() {
+        assertEquals("R$ 1.234,50", formatReais(bd("1234.5")))
+        assertEquals("R$ 88", formatWholeReais(bd("88")))
+    }
+
+    @Test
+    fun `parses comma decimals and rejects junk`() {
+        assertEquals(bd("13.68"), parseDecimal("13,68"))
+        assertEquals(bd("2.5"), parseDecimal(" 2.5 "))
+        assertNull(parseDecimal("abc"))
+        assertNull(parseDecimal(""))
+    }
+}
