@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
@@ -22,9 +23,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 private enum class Destination(val label: String, val icon: ImageVector) {
     QUOTE("Orçamento", Icons.Filled.ShoppingCart),
     PATTERN("Receita", Icons.AutoMirrored.Filled.List),
+    LIBRARY("Biblioteca", Icons.Filled.Face),
 }
 
-/** The two screens behind a bottom bar. Each keeps what was typed in it while the other is shown. */
+/** The screens behind a bottom bar. Each keeps its own state while another is shown. */
 @Composable
 fun TogurumiApp() {
     var selected by rememberSaveable { mutableIntStateOf(0) }
@@ -49,6 +51,7 @@ fun TogurumiApp() {
                 when (destination) {
                     Destination.QUOTE -> QuoteScreen()
                     Destination.PATTERN -> PatternScreen()
+                    Destination.LIBRARY -> LibraryScreen()
                 }
             }
         }

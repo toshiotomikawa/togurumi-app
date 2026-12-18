@@ -76,7 +76,7 @@ fun PatternScreen() {
 }
 
 @Composable
-private fun Summary(pattern: ParsedPattern) {
+internal fun Summary(pattern: ParsedPattern) {
     // A flagged line "R2-4" is three rounds to check.
     val toReview = pattern.roundsToReview.sumOf { it.roundCount }
     val unread = pattern.unreadLines.size
@@ -99,7 +99,7 @@ private fun Summary(pattern: ParsedPattern) {
 }
 
 @Composable
-private fun Part(part: PatternPart) {
+internal fun Part(part: PatternPart) {
     val name = part.name ?: "Sem nome de parte"
     Text(if (part.repeat > 1) "$name ×${part.repeat}" else name, style = MaterialTheme.typography.titleMedium)
     part.rounds.forEach { Round(it) }
