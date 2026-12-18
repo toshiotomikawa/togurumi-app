@@ -44,9 +44,13 @@ class RecipeStore(context: Context, private val db: RecipeDatabase) {
             if (!isImage(partial)) return@withContext null
             val name = digest.digest().joinToString("") { "%02x".format(it) }
             val target = photoFile(name)
-            if (!isImage(target) && !partial.renameTo(target)) {
-                target.deleteRecursively()
-                if (!partial.renameTo(target)) return@withContext null
+            lock.withLock {
+                // A file picked again is fresh again, so the next start-up clean keeps it for another week.
+                if (isImage(target)) target.setLastModified(System.currentTimeMillis())
+                else if (!partial.renameTo(target)) {
+                    target.deleteRecursively()
+                    if (!partial.renameTo(target)) return@withContext null
+                }
             }
             name
         } catch (e: Exception) {
@@ -92,10 +96,21 @@ class RecipeStore(context: Context, private val db: RecipeDatabase) {
             }
         }
 
+    /** True when the whole file decodes, read at a reduced size so a large photo stays cheap to check. */
     private fun isImage(file: File): Boolean {
         if (!file.isFile) return false
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.path, bounds)
-        return bounds.outWidth > 0 && bounds.outHeight > 0
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return false
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= CHECK_SIZE) sample *= 2
+        val bitmap = BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return false
+        bitmap.recycle()
+        return true
+    }
+
+    private companion object {
+        /** The longest side, in pixels, a photo is decoded at to check it. */
+        const val CHECK_SIZE = 256
     }
 }

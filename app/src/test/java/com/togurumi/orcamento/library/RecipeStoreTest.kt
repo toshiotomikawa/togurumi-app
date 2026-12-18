@@ -3,6 +3,7 @@ package com.togurumi.orcamento.library
 import android.content.Context
 import android.net.Uri
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
@@ -22,6 +23,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.ByteBuffer
 import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
@@ -145,13 +147,47 @@ class RecipeStoreTest {
         assertTrue(store.photoFile(used).isFile)
     }
 
+    @Test
+    fun `R1 an image whose size reads but whose pixels are corrupt is refused and the saved photo survives`() = runBlocking {
+        val a = add()
+        val id = store.save(Recipe(name = "Gato", photo = a))
+        // One byte flipped in the middle of the pixel data, as in the audit's probe.
+        val idat = String(RED, Charsets.ISO_8859_1).indexOf("IDAT")
+        val at = idat + 4 + (ByteBuffer.wrap(RED, idat - 4, 4).int / 2)
+        val corrupt = RED.copyOf().also { it[at] = (it[at].toInt() xor 0xff).toByte() }
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(corrupt, 0, corrupt.size, bounds)
+        assertTrue("the corrupt file still has a size", bounds.outWidth > 0)
+
+        assertNull(store.addPhoto(picked(corrupt)))
+        // The same bytes already in the folder are refused as a replacement too.
+        val damaged = "c".repeat(64)
+        File(photos, damaged).writeBytes(corrupt)
+        val refused = runCatching { store.save(dao.byId(id).first()!!.copy(photo = damaged)) }.exceptionOrNull()
+        assertTrue(refused is PhotoUnavailable)
+
+        store.cleanUp(now = System.currentTimeMillis() + week + 1_000)
+        assertEquals(a, dao.byId(id).first()!!.photo)
+        assertTrue(store.photoFile(a).isFile)
+    }
+
+    @Test
+    fun `R2 an old unused photo picked again survives the next start-up clean`() = runBlocking {
+        val a = add()
+        store.photoFile(a).setLastModified(System.currentTimeMillis() - week - 60_000)
+        // She picks the same image again; the draft names it but the app closes before she saves.
+        assertEquals(a, add())
+        store.cleanUp()
+        assertTrue(store.photoFile(a).isFile)
+    }
+
     private companion object {
-        /** Two real 1×1 PNGs with different bytes. */
+        /** Two real PNGs with different bytes. */
         val RED = png(Color.RED)
         val BLUE = png(Color.BLUE)
 
         fun png(color: Int): ByteArray = ByteArrayOutputStream().also {
-            Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).apply { eraseColor(color) }.compress(Bitmap.CompressFormat.PNG, 100, it)
+            Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888).apply { eraseColor(color) }.compress(Bitmap.CompressFormat.PNG, 100, it)
         }.toByteArray()
     }
 }

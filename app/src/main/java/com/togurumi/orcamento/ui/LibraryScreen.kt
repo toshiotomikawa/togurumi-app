@@ -23,7 +23,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -57,6 +57,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -115,8 +116,11 @@ fun LibraryScreen() {
     var editingId by rememberSaveable { mutableStateOf<Long?>(null) }
     val filters = rememberSaveable(saver = ListFilters.saver) { ListFilters() }
     val scroll = rememberLazyListState()
-    // The row she opened, to give focus back to when she returns to the list.
+    // The row she opened and its place in the list, to give focus back to when she returns.
     var returnTo by rememberSaveable { mutableStateOf<Long?>(null) }
+    var returnIndex by rememberSaveable { mutableIntStateOf(0) }
+    // A recipe just deleted, which the list may still show for a moment before the database catches up.
+    var deleted by rememberSaveable { mutableStateOf<Long?>(null) }
     // Read here, so the list is already there to restore its scroll when a recipe is closed.
     val dao = rememberRecipeDao()
     val all by remember { dao.all() }.collectAsState(initial = null)
@@ -131,11 +135,16 @@ fun LibraryScreen() {
             onSaved = { saved -> editingId = null; openId = saved },
             onCancel = { editingId = null },
         )
-        open != null -> RecipeDetail(open, onBack = { openId = null }, onEdit = { editingId = open })
+        open != null -> RecipeDetail(
+            open,
+            onBack = { openId = null },
+            onEdit = { editingId = open },
+            onDeleted = { deleted = open; openId = null },
+        )
         else -> RecipeList(
-            all, filters, scroll, returnTo,
-            onReturned = { returnTo = null },
-            onOpen = { returnTo = it; openId = it },
+            all, filters, scroll, returnTo, returnIndex, deleted,
+            onReturned = { returnTo = null; deleted = null },
+            onOpen = { id, index -> returnTo = id; returnIndex = index; openId = id },
             onAdd = { editingId = NEW },
         )
     }
@@ -161,8 +170,10 @@ private fun RecipeList(
     filters: ListFilters,
     scroll: LazyListState,
     returnTo: Long?,
+    returnIndex: Int,
+    deleted: Long?,
     onReturned: () -> Unit,
-    onOpen: (Long) -> Unit,
+    onOpen: (id: Long, index: Int) -> Unit,
     onAdd: () -> Unit,
 ) {
     val dao = rememberRecipeDao()
@@ -171,6 +182,15 @@ private fun RecipeList(
     // A category whose last recipe was deleted or renamed is no longer offered, so it no longer filters.
     LaunchedEffect(all) { if (all != null && filters.category !in categories) filters.category = null }
     val recipes = all?.let { filterRecipes(it, filters.query, filters.category, filters.favoritesOnly) }
+    // Focus goes back to the row she opened or, if it was deleted, to the row now in its place.
+    val focusId = recipes?.filter { it.id != deleted }?.takeIf { returnTo != null && it.isNotEmpty() }?.let { list ->
+        list.firstOrNull { it.id == returnTo }?.id ?: list[returnIndex.coerceIn(0, list.lastIndex)].id
+    }
+    // A row far from the one on screen is not composed yet, so the list is brought to it first.
+    LaunchedEffect(focusId) {
+        val index = recipes?.indexOfFirst { it.id == focusId } ?: -1
+        if (index >= 0 && scroll.layoutInfo.visibleItemsInfo.none { it.index == index }) scroll.scrollToItem(index)
+    }
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
@@ -210,11 +230,9 @@ private fun RecipeList(
                 )
                 // The end of the list leaves room for the add button, so the last row's heart can be reached.
                 else -> LazyColumn(Modifier.fillMaxSize(), state = scroll, contentPadding = PaddingValues(bottom = FAB_CLEARANCE)) {
-                    items(recipes, key = { it.id }) { recipe ->
-                        // Focus goes back to the row she opened, or to the first row if that one is gone.
+                    itemsIndexed(recipes, key = { _, it -> it.id }) { index, recipe ->
                         val focus = remember { FocusRequester() }
-                        val target = returnTo != null &&
-                            (recipe.id == returnTo || (recipe == recipes.first() && recipes.none { it.id == returnTo }))
+                        val target = recipe.id == focusId
                         LaunchedEffect(target) {
                             if (target) {
                                 focus.requestFocus()
@@ -228,7 +246,7 @@ private fun RecipeList(
                             trailingContent = {
                                 FavoriteAction(recipe.favorite) { scope.launch { dao.setFavorite(recipe.id, !recipe.favorite) } }
                             },
-                            modifier = Modifier.focusRequester(focus).clickable { onOpen(recipe.id) }.padding(horizontal = 12.dp),
+                            modifier = Modifier.focusRequester(focus).clickable { onOpen(recipe.id, index) }.padding(horizontal = 12.dp),
                         )
                     }
                 }
@@ -246,7 +264,7 @@ private fun RecipeList(
 private val FAB_CLEARANCE = 104.dp
 
 @Composable
-private fun RecipeDetail(id: Long, onBack: () -> Unit, onEdit: () -> Unit) {
+private fun RecipeDetail(id: Long, onBack: () -> Unit, onEdit: () -> Unit, onDeleted: () -> Unit) {
     val dao = rememberRecipeDao()
     val store = rememberStore()
     val scope = rememberCoroutineScope()
@@ -304,7 +322,7 @@ private fun RecipeDetail(id: Long, onBack: () -> Unit, onEdit: () -> Unit) {
                     confirmDelete = false
                     scope.launch {
                         store.delete(r)
-                        onBack()
+                        onDeleted()
                     }
                 }) { Text("Apagar") }
             },

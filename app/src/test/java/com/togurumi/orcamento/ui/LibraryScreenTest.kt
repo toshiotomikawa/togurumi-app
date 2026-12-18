@@ -16,6 +16,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -273,5 +274,25 @@ class LibraryScreenTest {
         compose.onNodeWithText("Coelho J").assertIsDisplayed().assertIsFocused()
         compose.onAllNodesWithText("Estrela").assertCountEquals(0)
         compose.onAllNodes(hasText("Animais") and isSelected()).assertCountEquals(1)
+    }
+
+    @Test
+    fun `deleting a row far down a long list gives focus to the row now in its place`() {
+        seed(*Array(30) { Recipe(name = "Peça %02d".format(it + 1)) })
+        openLibrary()
+        waitFor("Peça 01")
+
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(25)
+        waitFor("Peça 26")
+        compose.onNodeWithText("Peça 26").performClick()
+        // The recipe is read from the database before its actions appear.
+        compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("Apagar receita").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("Apagar receita").performClick()
+        compose.onNodeWithText("Apagar").performClick()
+
+        waitFor("Peça 27")
+        compose.waitForIdle()
+        compose.onAllNodesWithText("Peça 26").assertCountEquals(0)
+        compose.onNodeWithText("Peça 27").assertIsDisplayed().assertIsFocused()
     }
 }
