@@ -24,6 +24,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.togurumi.orcamento.pattern.FlagKind
 import com.togurumi.orcamento.pattern.ParsedPattern
 import com.togurumi.orcamento.pattern.PatternParser
 import com.togurumi.orcamento.pattern.PatternPart
@@ -76,7 +77,8 @@ fun PatternScreen() {
 
 @Composable
 private fun Summary(pattern: ParsedPattern) {
-    val toReview = pattern.roundsToReview.size
+    // A flagged line "R2-4" is three rounds to check.
+    val toReview = pattern.roundsToReview.sumOf { it.roundCount }
     val unread = pattern.unreadLines.size
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -109,7 +111,7 @@ private fun Part(part: PatternPart) {
         )
     }
     Text(
-        "Total da parte: ${describe(part.workedTotal)}" + if (part.repeat > 1) " (${part.repeat} peças)" else "",
+        "Total da parte: ${describe(part.workedTotal)}",
         fontWeight = FontWeight.Bold,
     )
 }
@@ -134,11 +136,22 @@ private fun Round(round: PatternRound) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(label, fontWeight = if (flagged) FontWeight.Bold else FontWeight.Normal)
-                Text(round.statedTotal?.let { "total $it" } ?: "sem total")
+                Text(round.statedTotal?.let { "total da receita: $it" } ?: "sem total na receita")
             }
-            Text(
-                if (round.roundCount > 1) "Cada volta: ${describe(round.workedPerRound)}" else describe(round.worked),
+            // A range whose rounds differ is shown as its sum, and its first round named as such.
+            val differ = round.flags.any { it.kind == FlagKind.ROUNDS_DIFFER }
+            val scope = when {
+                round.roundCount == 1 -> ""
+                differ -> "Volta ${round.first}: "
+                else -> "Cada volta: "
+            }
+            if (differ) Text("Total das voltas: ${describe(round.worked)}")
+            Text(scope + describe(if (round.roundCount == 1) round.worked else round.workedPerRound))
+            val shaping = listOfNotNull(
+                round.increases.takeIf { it > 0 }?.let { "$it aum" },
+                round.decreases.takeIf { it > 0 }?.let { "$it dim" },
             )
+            if (shaping.isNotEmpty()) Text(scope + shaping.joinToString(" · "))
             if (flagged) {
                 Text("Linha ${round.lineNumber}: ${round.text}", style = MaterialTheme.typography.bodySmall)
                 round.flags.forEach { Text(it.detail, fontWeight = FontWeight.Bold) }

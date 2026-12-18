@@ -35,9 +35,10 @@ class PatternScreenTest {
         compose.onNodeWithText("Tudo lido, nada para conferir").assertExists()
         compose.onNodeWithText("Volta 2").assertExists()
         compose.onNodeWithText("12 pb").assertExists()
-        compose.onNodeWithText("total 12").assertExists()
+        compose.onNodeWithText("total da receita: 12").assertExists()
         compose.onNodeWithText("Total da parte: 18 pb").assertExists()
-        compose.onNodeWithText("Total da parte: 10 pb (2 peças)").assertExists()
+        compose.onNodeWithText("Arm ×2").assertExists()
+        compose.onNodeWithText("Total da parte: 10 pb").assertExists()
         compose.onNodeWithText("28 pb").assertExists()
         compose.onAllNodes(flagged).assertCountEquals(0)
     }
@@ -81,5 +82,30 @@ class PatternScreenTest {
 
         compose.onNodeWithText("R1: 6 sc in MR (6)\nR2: inc around (10)").assertExists()
         compose.onAllNodes(flagged).assertCountEquals(1)
+    }
+
+    @Test
+    fun `S1 a range whose rounds differ shows its sum, not one round as each`() {
+        paste("Arm x2\nR1: 6 sc (6)\nR2-3: inc around (24)")
+
+        compose.onAllNodesWithText("Cada volta: 12 pb").assertCountEquals(0)
+        compose.onNodeWithText("Total das voltas: 36 pb").assertExists()
+        compose.onNodeWithText("Volta 2: 12 pb").assertExists()
+    }
+
+    @Test
+    fun `S2 a flagged range counts every round in it`() {
+        paste("R1: 6 sc in MR (6)\nR2-4: inc around")
+
+        compose.onNodeWithText("3 voltas para conferir").assertExists()
+    }
+
+    @Test
+    fun `S3 increases and decreases are shown apart from worked stitches`() {
+        paste("R1: 6 sc in MR (6)\nR2: inc around (12)\nR3: dec around (6)")
+
+        compose.onNodeWithText("6 aum").assertExists()
+        compose.onNodeWithText("6 dim").assertExists()
+        compose.onNodeWithText("total da receita: 12").assertExists()
     }
 }
