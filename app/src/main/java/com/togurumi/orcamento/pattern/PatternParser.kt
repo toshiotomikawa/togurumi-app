@@ -84,23 +84,145 @@ object PatternParser {
         private val previousTotal: Int? get() = rounds.lastOrNull()?.let { it.statedTotal ?: it.producedTotal }
 
         fun addRound(lineNumber: Int, line: String, label: RoundLabel.Label, foldedBody: String) {
-            val stated = StatedTotal.extract(foldedBody)
-            val instructions = RoundInstructions.parse(stated.body)
+            val (stated, instructions, ambiguous) = read(foldedBody)
             rounds += countRound(
                 lineNumber, line, label.first, label.last, inferred = false, instructions, stated.total, stated.unreadTotal,
-                invalidRange = label.invalidRange,
+                invalidRange = label.invalidRange, ambiguous = ambiguous,
             )
         }
 
         /** A line with no round number counts as the next round only when it reads cleanly and ends with a stated total. */
         fun addUnlabeledRound(lineNumber: Int, line: String, folded: String): Boolean {
-            val stated = StatedTotal.extract(folded)
-            if (stated.total == null || stated.unreadTotal != null) return false
-            val instructions = RoundInstructions.parse(stated.body)
+            val (stated, instructions, ambiguous) = read(folded)
+            if (stated.total == null || stated.unreadTotal != null || ambiguous != null) return false
             if (!readsCleanly(instructions)) return false
             val number = (rounds.lastOrNull()?.last ?: 0) + 1
             rounds += countRound(lineNumber, line, number, number, inferred = true, instructions, stated.total, null)
             return true
+        }
+
+        /**
+         * Separa o total da volta das instruções, sempre pela mesma regra.
+         *
+         * Um grupo entre parênteses, colchetes ou chaves que só tem um número (com ou sem o nome do ponto,
+         * "pontos" ou "total") é candidato a total, esteja onde estiver na linha e venha o que vier depois,
+         * a não ser que esteja ligado ao que vem antes por "+", "&", "e" ou "and": aí é mais pontos.
+         * Um candidato nunca é somado em silêncio como pontos trabalhados: ou é o total, ou leva aviso.
+         * O texto depois do total é lido sozinho, como mais pontos (um pbx para fechar) ou como instruções
+         * sem pontos (trocar de cor, cortar o fio, encher, arrematar). A decisão não usa a volta anterior.
+         */
+        private fun read(original: String): Reading = readPieces(original).let {
+            it.copy(instructions = RoundInstructions.resolveJoins(it.instructions))
+        }
+
+        private fun readPieces(original: String): Reading {
+            val text = Vocabulary.normaliseStitches(original)
+            val candidates = StatedTotal.candidates(text)
+            val group = candidates.firstOrNull() ?: return readWithoutGroup(text)
+
+            val before = text.substring(0, group.range.first)
+            var after = text.substring(group.range.last + 1)
+            // Outros grupos só com número depois do primeiro nunca são pontos: saem da conta e levam aviso.
+            val extras = candidates.drop(1)
+            for (extra in extras.asReversed()) {
+                val start = extra.range.first - group.range.last - 1
+                after = after.removeRange(start, start + extra.text.length)
+            }
+            val extraNote = extras.takeIf { it.isNotEmpty() }?.let { list ->
+                "A linha tem mais de um total: ${(listOf(group) + list).joinToString(", ") { "\"${it.text}\"" }}; usei o primeiro e não somei os outros"
+            }
+            fun note(vararg notes: String?) = notes.filterNotNull().joinToString("; ").ifEmpty { null }
+
+            val beforeItems = RoundInstructions.parse(StatedTotal.withoutFinish(before))
+            val total = group.count
+                ?: return Reading(
+                    StatedTotal.Split(null, before, unreadTotal = group.text),
+                    beforeItems + RoundInstructions.parse(after),
+                    extraNote,
+                )
+            val stitch = group.stitch
+            if (stitch != null && !works(beforeItems, stitch)) {
+                // "(18 pa)" numa volta só de pb: pode ser o total ou mais pontos; conta como pontos, com aviso.
+                return Reading(
+                    StatedTotal.Split(null, text),
+                    beforeItems + RoundInstructions.parse(group.text) + RoundInstructions.parse(after),
+                    note(
+                        "O grupo \"${group.text}\" pode ser o total da volta ou mais pontos; contei como mais pontos",
+                        extraNote,
+                    ),
+                )
+            }
+            if (group.afterComma && stitch != null) {
+                // "6 pb, (6 pb)": a vírgula não diz se o grupo repete a contagem ou é mais pontos; não somo.
+                return Reading(
+                    StatedTotal.Split(null, before),
+                    beforeItems + afterWork(after),
+                    note("O grupo \"${group.text}\" pode repetir a contagem da volta ou ser mais pontos; não somei", extraNote),
+                )
+            }
+
+            val own = Tally(previousTotal).also { it.evaluate(beforeItems) }
+            val afterItems = afterWork(after)
+            val beforeDiffers = own.producedTotal != null && own.producedTotal != total &&
+                afterItems.any { it is StitchRun || it is RepeatGroup }
+            return Reading(
+                StatedTotal.Split(total, before),
+                beforeItems + afterItems,
+                note(
+                    if (beforeDiffers) "Os pontos antes de \"${group.text}\" somam ${own.producedTotal}, não $total; confira" else null,
+                    extraNote,
+                ),
+            )
+        }
+
+        /**
+         * O texto depois do total, lido sozinho e sem descartar nada: o que é ponto conta, o que é reconhecido
+         * como instrução sem pontos (acabamento, troca de cor, virar) sai da conta, e o resto fica para
+         * conferência, com aviso.
+         */
+        private fun afterWork(after: String): List<Instruction> = RoundInstructions.parse(StatedTotal.withoutFinish(after))
+
+        /** Sem grupo só com número: o total pode vir escrito com "=", "->", "-" ou "total:" no fim da linha. */
+        private fun readWithoutGroup(text: String): Reading {
+            StatedTotal.bareAfterRepeat(text)?.let { bare ->
+                // "(1 pb, aum) x6 18 pb": o número logo depois da multiplicação pode ser o total sem parênteses.
+                val beforeItems = RoundInstructions.parse(bare.before)
+                val own = Tally(null).also { it.evaluate(beforeItems) }
+                val repeats = own.producedTotal == bare.count && own.problems.isEmpty()
+                return Reading(
+                    StatedTotal.Split(null, bare.before),
+                    if (repeats) beforeItems else RoundInstructions.parse(text),
+                    if (repeats) "\"${bare.text}\" pode ser o total da volta escrito sem parênteses ou mais pontos; não somei"
+                    else "\"${bare.text}\" pode ser o total da volta escrito sem parênteses ou mais pontos; contei como mais pontos",
+                )
+            }
+            val stated = StatedTotal.extract(text)
+            val instructions = RoundInstructions.parse(stated.body)
+            val typed = stated.typedStitch
+            if (typed != null && !works(instructions, typed)) {
+                val group = text.removePrefix(stated.body.trimEnd()).trim()
+                return Reading(
+                    StatedTotal.Split(null, text),
+                    RoundInstructions.parse(text),
+                    "O grupo \"$group\" no fim da linha pode ser o total da volta ou mais pontos; contei como mais pontos",
+                )
+            }
+            return Reading(stated, instructions)
+        }
+
+        /** [ambiguous]: um grupo no fim da linha que tanto pode ser o total quanto mais pontos. */
+        private data class Reading(
+            val stated: StatedTotal.Split,
+            val instructions: List<Instruction>,
+            val ambiguous: String? = null,
+        )
+
+        private fun works(items: List<Instruction>, type: StitchType): Boolean = items.any {
+            when (it) {
+                is StitchRun -> it.type == type
+                is RepeatGroup -> works(it.items, type)
+                else -> false
+            }
         }
 
         private fun readsCleanly(items: List<Instruction>): Boolean {
@@ -126,8 +248,10 @@ object PatternParser {
             stated: Int?,
             unreadTotal: String?,
             invalidRange: Boolean = false,
+            ambiguous: String? = null,
         ): PatternRound {
             val flags = mutableListOf<RoundFlag>()
+            ambiguous?.let { flags += RoundFlag(FlagKind.AMBIGUOUS_GROUP, it) }
             uncertainBoundary?.let {
                 flags += RoundFlag(
                     FlagKind.UNCERTAIN_PART,
@@ -185,6 +309,12 @@ object PatternParser {
                 )
             }
             tallies.flatMap { it.problems }.distinct().forEach { flags += RoundFlag(FlagKind.UNREADABLE_INSTRUCTION, it) }
+            tallies.firstOrNull { it.available != null && it.consumed > it.available }?.let {
+                flags += RoundFlag(
+                    FlagKind.MORE_THAN_PREVIOUS,
+                    "A volta trabalha em ${it.consumed} pontos, mas a volta anterior tem ${it.available}",
+                )
+            }
 
             val perRound = tallies.map { StitchCounts.of(it.worked) }
             val worked = perRound.fold(StitchCounts.EMPTY) { sum, counts -> sum + counts }
@@ -253,18 +383,112 @@ internal object RoundLabel {
 internal object StatedTotal {
 
     /** [unreadTotal] is a total written so large that it is not a real count, such as "(9999999999)". */
-    data class Split(val total: Int?, val body: String, val unreadTotal: String? = null)
+    data class Split(val total: Int?, val body: String, val unreadTotal: String? = null, val typedStitch: StitchType? = null)
 
     private const val UNIT = """(?:\s*(?:sts?|stitches|pts?|pontos?|p))?"""
-    private val bracketed = Regex("""\(\s*(\d+)$UNIT\s*\)|\[\s*(\d+)$UNIT\s*]|\{\s*(\d+)$UNIT\s*}""")
-    private val trailing = Regex("""(?:=|->|→|\s-)\s*(\d+)$UNIT\s*[.;]?\s*$""")
+    // "total" escrito junto do número: "(total: 18)", "(total de 18 pontos)", "(18 pontos no total)".
+    private const val TOTAL_WORD = """(?:total(?:\s+de)?\s*:?\s*)?"""
+    private const val IN_TOTAL = """(?:\s+(?:no\s+|in\s+)?total)?"""
+    private val trailing = Regex("""(?:=|=>|->|→|\s-|(?:(?:\s-|[,;=])\s*)?\btotal(?:\s+de)?\s*:?)\s*(\d+)$UNIT\s*[.;]?\s*$""")
+
+    // Total escrito com o nome do ponto depois de um sinal, como "= 18 pb" ou "-> 18 sc", no fim da linha.
+    // Os totais entre parênteses são lidos por [candidates].
+    private const val TYPED = """\s*(sc|pb|hdc|mpa|dc|pa|tr|pad)s?"""
+    private val typedAtEnd = Regex(
+        """(?:=|=>|->|→|\s-)\s*(\d+)$TYPED\s*[.;]?\s*$""",
+    )
+
+    // Um sinal no fim da linha logo depois de "+", "&", "e", "and" ou vírgula não é total.
+    private val joinedBefore = Regex("""(?:[,;+&(\[{]|\b(?:and|e|then|depois))\s*$""")
+
+    // Instruções sem pontos que podem fechar a linha ou vir depois do total: acabamento, troca de cor e virar,
+    // como em "(18 pb), arremate", "(6). Feche e corte o fio, deixando uma ponta longa." ou "(12), troque de cor".
+    // A cor que a linha nomeia depois de "cor" ou "colour", com um tom: "cor azul claro", "colour dark green".
+    private const val SAID_COLOUR =
+        """(?:(?:light|dark|pale|bright|baby|pastel|deep)\s+)?[a-z]+(?:\s+(?:clar[oa]s?|escur[oa]s?|bebe|pastel|neon))?"""
+    private const val FINISH =
+        """(?:arremat\w*|finaliz\w*|fech\w*|corte\s+o\s+fio|cortar\s+o\s+fio|corte|cortar|ench\w*|prend\w*|""" +
+            """(?:finish|fasten|tie)(?:ed)?\s+off|stuff(?:ing)?|cut\s+(?:the\s+)?yarn|weave\s+in(?:\s+(?:the\s+)?ends?)?|""" +
+            """(?:troque|troca|trocar|mude|mudar)\s+(?:de\s+cor|para\s+(?:a\s+)?cor\s+$SAID_COLOUR|(?:a\s+)?cor\s+$SAID_COLOUR)|""" +
+            """change\s+(?:colou?rs?|to\s+colou?r\s+$SAID_COLOUR)|vire|virar|turn)"""
+    private const val FILLER =
+        """(?:e|and|then|depois|o|a|os|as|the|fio|yarn|com|with|fibra|enchimento|deixando|deixe|leaving|leave|""" +
+            """uma|um|ponta|longa|longo|long|tail|end|ends|para|pra|for|costura|costurar|sewing|a\s+peca|bem|firme|""" +
+            """no|na|primeiro|primeira|ponto|in|into|first|st|stitch|top|of|firmly|well|lightly|""" +
+            """da|do|cor|anterior)"""
+    private val finishingTail = Regex(
+        // "Para fechar", "para virar" e "to turn" dizem para que serve o ponto antes delas: ficam com ele.
+        """(?:\s*[,.;:!]\s*|\s+)(?:(?:e|and|then|depois)\s+)?(?<!(?:para|pra|to)\s)$FINISH(?:\s*,?\s*$FILLER\b|\s*,?\s*$FINISH)*[\s.,;:!]*$""",
+    )
+    private val endPunctuation = Regex("""[\s.,;:!]+$""")
+
+    /** A linha sem as palavras de acabamento e a pontuação do fim, que não mudam a contagem. */
+    fun withoutFinish(text: String): String {
+        var s = " $text"
+        while (true) {
+            val m = finishingTail.find(s) ?: break
+            // Só sai o que não pode ser ponto: "troque para pa" fica e é lido.
+            if (Vocabulary.erasesWork(m.value, "")) break
+            s = s.substring(0, m.range.first)
+        }
+        return endPunctuation.replace(s, "").trimStart()
+    }
 
     fun extract(folded: String): Split {
-        val m = bracketed.findAll(folded).lastOrNull() ?: trailing.find(folded) ?: return Split(null, folded)
-        val body = folded.removeRange(m.range)
-        val digits = m.groupValues.drop(1).first { it.isNotEmpty() }
-        val total = readQuantity(digits) ?: return Split(null, body, m.value.trim())
-        return Split(total, body)
+        val core = withoutFinish(folded)
+        val m = trailing.find(core) ?: typed(core) ?: return Split(null, core)
+        val body = core.removeRange(m.range)
+        val numbers = m.groupValues.drop(1).filter { it.isNotEmpty() && it[0].isDigit() }
+        val total = readQuantity(numbers.first()) ?: return Split(null, body, m.value.trim())
+        val stitch = m.groupValues.drop(1).firstOrNull { it.isNotEmpty() && !it[0].isDigit() }
+        return Split(total, body, typedStitch = stitch?.let { Vocabulary.baseStitch[it] })
+    }
+
+    /** Um grupo só com número, candidato a total: "(18)", "(18 pb)", "[24 pontos]", "(total: 18)". */
+    data class Candidate(val range: IntRange, val text: String, val count: Int?, val stitch: StitchType?, val afterComma: Boolean)
+
+    private val numberGroup = Regex(
+        """([(\[{])\s*$TOTAL_WORD(\d+)\s*(?:(?:sts?|stitches|pts?|pontos?|p)\b|(sc|pb|hdc|mpa|dc|pa|tr|pad)s?\b)?$IN_TOTAL\s*([)\]}])""",
+    )
+
+    // Ligado ao que vem antes por "+", "&", "e" ou "and", ou dentro de outro grupo: são pontos, não total.
+    private val joinedToWork = Regex("""(?:[+&(\[{]|\b(?:and|e))\s*$""")
+
+    // Seguido de multiplicação, como "(2 pb) x6", o grupo é pontos repetidos.
+    private val repeatedAfter = Regex("""^\s*(?:x\s*\d|\d+\s*(?:x|vezes|times)\b|vezes\b|times\b|repita\b|repeat\b)""")
+    private val commaBefore = Regex("""[,;]\s*$""")
+    private val pairs = mapOf("(" to ")", "[" to "]", "{" to "}")
+
+    fun candidates(text: String): List<Candidate> = numberGroup.findAll(text).mapNotNull { m ->
+        if (pairs[m.groupValues[1]] != m.groupValues[4]) return@mapNotNull null
+        val before = text.substring(0, m.range.first)
+        if (joinedToWork.containsMatchIn(before)) return@mapNotNull null
+        if (repeatedAfter.containsMatchIn(text.substring(m.range.last + 1))) return@mapNotNull null
+        Candidate(
+            range = m.range,
+            text = m.value.trim(),
+            count = readQuantity(m.groupValues[2]),
+            stitch = m.groupValues[3].takeIf { it.isNotEmpty() }?.let { Vocabulary.baseStitch[it] },
+            afterComma = commaBefore.containsMatchIn(before),
+        )
+    }.toList()
+
+    /** "N ponto" sozinho no fim da linha, logo depois de uma multiplicação, sem vírgula nem "+" entre eles. */
+    data class Bare(val before: String, val count: Int, val text: String)
+
+    private val bareAfterRepeat = Regex("""(?:\bx\s*\d+|\bvezes|\btimes)\s+((\d+)$TYPED)\s*$""")
+
+    fun bareAfterRepeat(text: String): Bare? {
+        val core = withoutFinish(text)
+        val m = bareAfterRepeat.find(core) ?: return null
+        val count = readQuantity(m.groupValues[2]) ?: return null
+        return Bare(core.substring(0, m.groups[1]!!.range.first), count, m.groupValues[1].trim())
+    }
+
+    private fun typed(folded: String): MatchResult? {
+        val m = typedAtEnd.find(folded) ?: return null
+        val before = folded.substring(0, m.range.first)
+        return m.takeIf { before.isNotBlank() && !joinedBefore.containsMatchIn(before) }
     }
 }
 

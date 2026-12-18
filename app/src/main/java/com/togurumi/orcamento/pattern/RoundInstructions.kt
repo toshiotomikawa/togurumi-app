@@ -31,6 +31,14 @@ internal sealed interface Place {
     data object MagicRing : Place
     /** All the stitches of the run go into one stitch: "2 sc in next st". */
     data object OneStitch : Place
+    /**
+     * "Sl st in next sc", "pbx no próximo pb": closes the round when no later piece of the round works stitches,
+     * otherwise goes into one stitch. [RoundInstructions.resolveJoins] decides, once the round is split into pieces.
+     */
+    data object NextOrJoin : Place
+
+    /** "In first st", "to first dc", "no 1º ponto": a slip stitch there joins the round; any other stitch goes into one stitch. */
+    data object First : Place
     /** "In the same st": the stitch the run before went into, so no stitch of the round before is used up. */
     data object Same : Place
     /** "In next 3 sts". */
@@ -39,6 +47,8 @@ internal sealed interface Place {
     data object Around : Place
     /** "In each st", "em todos os pontos": every stitch not yet worked, a number being the stitches in each. */
     data object Each : Place
+    /** "In each st to last st", "across to last st": every stitch not yet worked but the last, one stitch in each. */
+    data object AllButLast : Place
 }
 
 internal sealed interface Repeat {
@@ -57,6 +67,39 @@ internal fun readQuantity(digits: String): Int? = digits.toIntOrNull()?.takeIf {
 internal object RoundInstructions {
 
     fun parse(foldedBody: String): List<Instruction> = parseSequence(convertAsterisks(Vocabulary.prepare(foldedBody)))
+
+    /**
+     * Decide, depois de a volta estar dividida em peças, se cada pbx no próximo ponto fecha a volta. Fecha quando
+     * nenhuma peça depois dele trabalha pontos (ponto, aumento, diminuição ou repetição, com o número escrito ou
+     * não); instruções sem pontos, correntinhas e outros pbx não contam como trabalho. Se uma peça depois dele
+     * não foi lida, não dá para saber: o pbx vai num ponto e a volta fica para conferência.
+     */
+    fun resolveJoins(items: List<Instruction>): List<Instruction> {
+        if (items.none { it is StitchRun && it.place == Place.NextOrJoin }) return items
+        val result = mutableListOf<Instruction>()
+        items.forEachIndexed { i, item ->
+            if (item !is StitchRun || item.place != Place.NextOrJoin) {
+                result += item
+                return@forEachIndexed
+            }
+            val later = items.drop(i + 1)
+            when {
+                later.any { it is Unreadable } -> {
+                    result += item.copy(place = Place.OneStitch)
+                    result += Unreadable("pbx no próximo ponto (não dá para saber se fecha a volta)")
+                }
+                later.any { worksStitches(it) } -> result += item.copy(place = Place.OneStitch)
+                else -> result += item.copy(place = Place.Default, join = true)
+            }
+        }
+        return result
+    }
+
+    private fun worksStitches(item: Instruction): Boolean = when (item) {
+        is RepeatGroup -> true
+        is StitchRun -> item.kind != Kind.PLAIN || (item.type != StitchType.CHAIN && item.type != StitchType.SLIP_STITCH)
+        is Ignored, is Unreadable -> false
+    }
 
     /**
      * True when a multiplier follows other stitches with no brackets, as in "sc, inc x6": it may repeat
@@ -119,7 +162,25 @@ internal object RoundInstructions {
         else -> false
     }
 
-    private fun parseSequence(s: String): List<Instruction> = splitTopLevel(s).flatMap { parseItem(it) }
+    private fun parseSequence(s: String): List<Instruction> = withRepeats(splitTopLevel(s)).flatMap { parseItem(it) }
+
+    // "(2 pb, 1 dim), repita mais 5 vezes": a piece that only says how often goes with the group just before it.
+    private val repeatOnly = Regex(
+        """^(?:rep(?:eat)?|repetir|repita|repete)\s*(?:mais\s+\d+\s+vez(?:es)?|\d+\s+more\s+times|\d+\s*(?:x|times|vezes|vez)|@AROUND|@EACH)\s*$""",
+    )
+
+    private fun withRepeats(items: List<String>): List<String> {
+        val merged = mutableListOf<String>()
+        for (item in items) {
+            val previous = merged.lastOrNull()
+            if (previous != null && previous.trimEnd().lastOrNull() in listOf(')', ']', '}') && repeatOnly.matches(item.trim())) {
+                merged[merged.size - 1] = "$previous ${item.trim()}"
+            } else {
+                merged += item
+            }
+        }
+        return merged
+    }
 
     private val prefixMultiplier = Regex("""^(\d+)\s*(?:x|times|vezes|vez)\s*(?=[(\[{])""")
 
@@ -218,9 +279,12 @@ internal object RoundInstructions {
                 word.startsWith("@NEXT_") -> readQuantity(word.removePrefix("@NEXT_"))?.let { Token.Mark(Place.Next(it)) } ?: Token.TooBig
                 word == "@MR" -> Token.Mark(Place.MagicRing)
                 word == "@ONE" -> Token.Mark(Place.OneStitch)
+                word == "@JOINNEXT" -> Token.Mark(Place.NextOrJoin)
+                word == "@FIRST" -> Token.Mark(Place.First)
                 word == "@SAME" -> Token.Mark(Place.Same)
                 word == "@AROUND" -> Token.Mark(Place.Around)
                 word == "@EACH" -> Token.Mark(Place.Each)
+                word == "@BUTLAST" -> Token.Mark(Place.AllButLast)
                 word == "@JOIN" -> Token.Join
                 word == "@FROM_HOOK" || word == "@TYPED" -> Token.Unsupported
                 word in Vocabulary.increase -> Token.Inc
@@ -264,7 +328,8 @@ internal object RoundInstructions {
         if (Token.TooBig in meaningful || Token.Unsupported in meaningful) return listOf(Unreadable(item))
         if (meaningful.none(::isKeyword)) {
             // Only words with no count, a magic ring or a join may stand alone; "em todos os pontos" alone says where, not what.
-            val standalone = meaningful.all { it == Token.Join || it == Token.Mark(Place.MagicRing) }
+            // "Feche no primeiro ponto": the first stitch alone says where the round is joined.
+            val standalone = meaningful.all { it == Token.Join || it == Token.Mark(Place.MagicRing) || it == Token.Mark(Place.First) }
             return listOf(if (standalone) Ignored(item) else Unreadable(item))
         }
         val numbersFirst = meaningful.first() is Token.Number
@@ -324,13 +389,25 @@ internal object RoundInstructions {
         if (bases.size > 1 || (inc && dec) || head.numbers.size > 1 || head.places.size > 1 || head.multipliers.size > 1) {
             return Unreadable(item)
         }
+        val count = head.numbers.firstOrNull()
+        val type = bases.firstOrNull() ?: StitchType.SINGLE_CROCHET
+        val slip = type == StitchType.SLIP_STITCH && !inc && !dec
+        // The first stitch and the next stitch mean the same however they are written; what they do depends only
+        // on the stitch: a slip stitch in the first stitch joins, and in the next stitch is decided by resolveJoins.
+        val written = head.places.firstOrNull() ?: Place.Default
+        val place = when {
+            written == Place.First && slip -> Place.Default
+            written == Place.First || (written == Place.NextOrJoin && !slip) -> Place.OneStitch
+            else -> written
+        }
         return StitchRun(
-            type = bases.firstOrNull() ?: StitchType.SINGLE_CROCHET,
+            type = type,
             kind = if (inc) Kind.INCREASE else if (dec) Kind.DECREASE else Kind.PLAIN,
-            count = head.numbers.firstOrNull(),
+            count = count,
             multiplier = head.multipliers.firstOrNull() ?: 1,
-            place = head.places.firstOrNull() ?: Place.Default,
-            join = head.join,
+            // "1 pb nos pontos restantes": com 1, "em volta" e "em cada ponto" dizem o mesmo.
+            place = if (place == Place.Around && count == 1 && !inc && !dec) Place.Each else place,
+            join = head.join || (written == Place.First && slip),
             unknownWords = head.unknown,
         )
     }
@@ -463,8 +540,10 @@ internal class Tally(val available: Int?) {
         val loose = run.type == StitchType.CHAIN || run.type == StitchType.SLIP_STITCH
         val n = run.count ?: 1
         val m = run.multiplier
-        val placed = run.place == Place.Each || run.place == Place.OneStitch || run.place is Place.Next
-        if (run.count != null && run.kind != Kind.PLAIN && placed) {
+        val placed = run.place == Place.Each || run.place == Place.OneStitch || run.place == Place.NextOrJoin ||
+            run.place is Place.Next
+        // "1 aum no último ponto": one increase in one place says the same as "aum no último ponto".
+        if (run.count != null && run.count != 1 && run.kind != Kind.PLAIN && placed) {
             // "2 inc in each st": the place already says how many; the number would be dropped.
             problems += "O número ${run.count} junto do aumento ou da diminuição não tem uso; confira a volta"
             return
@@ -486,7 +565,7 @@ internal class Tally(val available: Int?) {
                     work(run.type, Math.multiplyExact(n, m), Math.multiplyExact(n, m))
                 }
             }
-            Place.OneStitch -> when (run.kind) {
+            Place.OneStitch, Place.NextOrJoin, Place.First -> when (run.kind) {
                 Kind.PLAIN -> {
                     work(run.type, Math.multiplyExact(n, m), Math.multiplyExact(n, m))
                     consumed = Math.addExact(consumed, m)
@@ -522,12 +601,12 @@ internal class Tally(val available: Int?) {
                         }
                 }
             }
-            Place.Around, Place.Each -> {
+            Place.Around, Place.Each, Place.AllButLast -> {
                 if (place == Place.Around && run.count != null) {
                     problems += "\"${run.count} em volta\" pode ser o total ou a quantidade em cada ponto; confira a volta"
                     return
                 }
-                val left = remaining
+                val left = remaining?.let { if (place == Place.AllButLast) it - 1 else it }
                 if (left == null) {
                     needsPrevious = true
                     return

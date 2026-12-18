@@ -633,4 +633,83 @@ class PatternParserTest {
         assertEquals(StitchCounts.of(SINGLE_CROCHET to 12, SLIP_STITCH to 1), r.worked)
         assertClean(r)
     }
+    @Test
+    fun `G1 a total written with the stitch name is the total, not more stitches`() {
+        val pt = rounds("C1: 6 pb no anel mágico (6 pb)\nC2: 6 aum (12 pb)\nC3: (1 pb, aum) x6 (18 pb)")
+        assertEquals(listOf(6, 12, 18), pt.map { it.statedTotal })
+        assertEquals(sc(18), pt.last().worked)
+        pt.forEach(::assertClean)
+
+        val en = last("R1: 6 sc in MR (6)\nR2: inc x6 (12)\nR3: (sc, inc) x6 (18 sc)")
+        assertEquals(18, en.statedTotal)
+        assertEquals(sc(18), en.worked)
+        assertClean(en)
+    }
+
+    @Test
+    fun `G1 a group joined with plus is worked stitches, not the total`() {
+        for (line in listOf("C1: 6 pb + (6 pa)", "C1: 6 pb & (6 pa)", "C1: 6 pb e (6 pa)", "C1: 6 pb, (6 pa)", "R1: 6 sc and (6 dc)")) {
+            val r = last(line)
+            assertEquals(line, null, r.statedTotal)
+            assertEquals(line, StitchCounts.of(SINGLE_CROCHET to 6, DOUBLE_CROCHET to 6), r.worked)
+        }
+        assertEquals(StitchCounts.of(DOUBLE_CROCHET to 6), last("C1: (6 pa)").worked)
+        // Sem ligação e com outro ponto, não dá para saber se "(6 pa)" é total ou mais pontos: vai para conferência.
+        assertTrue(last("C1: 6 pb (6 pa)").needsReview)
+    }
+
+    @Test
+    fun `G1 a closing group naming a stitch the round does not work is flagged`() {
+        val r = last("C1: (1 pb, aum) x6 (18 pa)")
+        assertTrue("flags: ${r.flags}", r.flags.any { it.kind == FlagKind.AMBIGUOUS_GROUP })
+    }
+
+    @Test
+    fun `G1 a total written with the full stitch name or followed by finishing words is the total`() {
+        val antes = "C1: 6 pb no anel mágico (6)\nC2: 6 aum (12)\n"
+        for (linha in listOf(
+            "C3: (1 pb, aum) x6 (18 pontos baixos)",
+            "C3: (1 pb, aum) x6 (18 pb), arremate",
+            "C3: (1 ponto baixo, 1 aumento) x6 (18 pontos baixos). Arremate e corte o fio.",
+            "C3: (1 pb, aum) x6 (18), feche no primeiro ponto",
+        )) {
+            val r = last(antes + linha)
+            assertEquals(linha, sc(18), r.worked)
+            assertEquals(linha, 18, r.statedTotal)
+            assertClean(r)
+        }
+    }
+
+    @Test
+    fun `G1 a closing group after a comma is flagged even when finishing words follow`() {
+        val r = last("C1: 6 pb no anel mágico, (6 pb). Arremate.")
+        assertEquals(sc(6), r.worked)
+        assertEquals(listOf(FlagKind.AMBIGUOUS_GROUP), kinds(r))
+    }
+
+    @Test
+    fun `G1 a closing group after a comma that repeats the count is flagged, not added`() {
+        val r = last("C1: 6 pb no anel mágico, (6 pb)")
+        assertEquals(sc(6), r.worked)
+        assertEquals(listOf(FlagKind.AMBIGUOUS_GROUP), r.flags.map { it.kind })
+
+        // O que já se lia certo continua igual.
+        assertClean(last("C1: 6 pb + (6 pa)"))
+        assertEquals(StitchCounts.of(SINGLE_CROCHET to 6, DOUBLE_CROCHET to 6), last("C1: 6 pb + (6 pa)").worked)
+        val c4 = last("C1: 6 pb no anel mágico (6)\nC2: 6 aum (12)\nC3: (1 pb, aum) x6 (18)\nC4: 18 pb (18)")
+        assertEquals(sc(18), c4.worked)
+        assertClean(c4)
+        val same = last("C1: 6 pb, (2 pb no mesmo ponto)")
+        assertEquals(sc(8), same.worked)
+        assertEquals(listOf(FlagKind.UNVERIFIED_COUNT), same.flags.map { it.kind })
+    }
+
+    @Test
+    fun `G2 a round that works into more stitches than the round before has is flagged`() {
+        val r = last("R1: 6 sc in MR (6)\nR2: 6 inc (12)\nR3: 13 sc (13)")
+        assertEquals(listOf(FlagKind.MORE_THAN_PREVIOUS), r.flags.map { it.kind })
+        // Control: a whole round, a join that uses no stitch and a range stay clean.
+        assertClean(last("R1: 6 sc in MR (6)\nR2: ch 1, 2 sc in each st around, sl st to first sc (12)"))
+        assertClean(last("R1: 6 sc in MR (6)\nR2: 6 inc (12)\nR3-5: 12 sc (12)"))
+    }
 }

@@ -1,6 +1,7 @@
 package com.togurumi.orcamento.ui
 
 import android.app.Activity
+import android.graphics.Bitmap
 import android.content.Intent
 import android.net.Uri
 import android.util.Base64
@@ -16,6 +17,7 @@ import com.togurumi.orcamento.MainActivity
 import com.togurumi.orcamento.TogurumiApplication
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -23,6 +25,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.ByteArrayOutputStream
 import java.io.File
 
 /** The form while a picked photo is still being copied. Real image decoding needs native graphics. */
@@ -64,5 +67,24 @@ class LibraryPhotoTest {
         compose.onNodeWithText("Salvar").performClick()
         compose.waitUntil(5_000) { runBlocking { dao.all().first().isNotEmpty() } }
         assertTrue(runBlocking { dao.all().first().single().photo } != null)
+    }
+    @Test
+    fun `G5 a photo the camera marked as turned is shown upright`() {
+        val jpeg = ByteArrayOutputStream().also {
+            Bitmap.createBitmap(40, 20, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.JPEG, 90, it)
+        }.toByteArray()
+        // Bloco EXIF mínimo com orientação 6 (girar 90 graus), como gravam muitas câmeras de celular.
+        val exif = listOf(
+            0xFF, 0xE1, 0x00, 0x22, 0x45, 0x78, 0x69, 0x66, 0x00, 0x00,
+            0x4D, 0x4D, 0x00, 0x2A, 0x00, 0x00, 0x00, 0x08, 0x00, 0x01,
+            0x01, 0x12, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01, 0x00, 0x06, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00,
+        ).map { it.toByte() }.toByteArray()
+        val file = File(compose.activity.cacheDir, "deitada.jpg")
+        file.writeBytes(jpeg.copyOfRange(0, 2) + exif + jpeg.copyOfRange(2, jpeg.size))
+
+        val image = decodeSampled(file, 96)!!
+        assertEquals(20, image.width)
+        assertEquals(40, image.height)
     }
 }

@@ -91,6 +91,12 @@ enum class FlagKind {
 
     /** The pattern says it is written in UK terms, and the stitches were read in US terms. */
     UK_TERMS,
+
+    /** A volta trabalha em mais pontos do que a volta anterior tem: a leitura ou a receita está errada. */
+    MORE_THAN_PREVIOUS,
+
+    /** Um grupo entre parênteses no fim da linha tanto pode ser o total da volta quanto mais pontos. */
+    AMBIGUOUS_GROUP,
 }
 
 /** Why a round needs the maker's review. [detail] is written for the maker, in Portuguese. */

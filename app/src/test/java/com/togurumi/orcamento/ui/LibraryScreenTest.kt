@@ -2,6 +2,11 @@ package com.togurumi.orcamento.ui
 
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.click
@@ -294,5 +299,16 @@ class LibraryScreenTest {
         compose.waitForIdle()
         compose.onAllNodesWithText("Peça 26").assertCountEquals(0)
         compose.onNodeWithText("Peça 27").assertIsDisplayed().assertIsFocused()
+    }
+    @Test
+    fun `G4 the link to the original post is a button at least 48 dp tall`() {
+        seed(full)
+        openLibrary()
+        waitFor("Coelho Bento")
+        compose.onNodeWithText("Coelho Bento").performClick()
+        waitFor("Post original")
+        compose.onNodeWithText("Post original")
+            .assertHeightIsAtLeast(48.dp)
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
     }
 }

@@ -161,4 +161,14 @@ class PricingTest {
         assertNull(parseDecimal("abc"))
         assertNull(parseDecimal(""))
     }
+    @Test
+    fun `G3 a number in exponent form is refused instead of hanging the quote`() {
+        // "1e99999999" esgota a memória ao arredondar para centavos, e o app fecha.
+        assertNull(parseDecimal("1e99999999"))
+        assertNull(parseDecimal("1E3"))
+        assertNull(parseDecimal("+5"))
+        assertEquals(bd("-5"), parseDecimal("-5"))
+        assertEquals(bd("0.5"), parseDecimal(",5"))
+        assertEquals(bd("12"), parseDecimal("12"))
+    }
 }

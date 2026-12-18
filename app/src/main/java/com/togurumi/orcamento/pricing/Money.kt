@@ -13,5 +13,9 @@ fun formatReais(value: BigDecimal): String = "R$ " + DecimalFormat("#,##0.00", p
 /** "R$ 88": the whole value the customer sees. */
 fun formatWholeReais(value: BigDecimal): String = "R$ " + DecimalFormat("#,##0", ptBR).format(value)
 
+// Só algarismos e uma vírgula ou ponto: "1e99999999" seria aceito e esgotaria a memória ao arredondar.
+private val plainDecimal = Regex("""-?(?:\d+(?:[.,]\d*)?|[.,]\d+)""")
+
 /** Reads "13,68" or "13.68"; null when blank or not a number. */
-fun parseDecimal(text: String): BigDecimal? = text.trim().replace(',', '.').toBigDecimalOrNull()
+fun parseDecimal(text: String): BigDecimal? =
+    text.trim().takeIf { plainDecimal.matches(it) }?.replace(',', '.')?.toBigDecimalOrNull()
