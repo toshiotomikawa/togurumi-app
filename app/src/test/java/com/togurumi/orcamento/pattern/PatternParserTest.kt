@@ -1,0 +1,383 @@
+package com.togurumi.orcamento.pattern
+
+import com.togurumi.orcamento.pattern.StitchType.CHAIN
+import com.togurumi.orcamento.pattern.StitchType.DOUBLE_CROCHET
+import com.togurumi.orcamento.pattern.StitchType.HALF_DOUBLE_CROCHET
+import com.togurumi.orcamento.pattern.StitchType.SINGLE_CROCHET
+import com.togurumi.orcamento.pattern.StitchType.SLIP_STITCH
+import com.togurumi.orcamento.pattern.StitchType.TREBLE_CROCHET
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PatternParserTest {
+
+    private fun rounds(text: String): List<PatternRound> = PatternParser.parse(text).parts.flatMap { it.rounds }
+
+    private fun last(text: String): PatternRound = rounds(text).last()
+
+    private fun sc(n: Int) = StitchCounts.of(SINGLE_CROCHET to n)
+
+    private fun kinds(round: PatternRound) = round.flags.map { it.kind }
+
+    private fun assertClean(round: PatternRound) = assertTrue("flags: ${round.flags}", round.flags.isEmpty())
+
+    @Test
+    fun `magic ring round in English`() {
+        val r = last("R1: 6 sc in MR (6)")
+        assertEquals(1, r.first)
+        assertEquals(sc(6), r.worked)
+        assertEquals(6, r.statedTotal)
+        assertEquals(6, r.producedTotal)
+        assertClean(r)
+    }
+
+    @Test
+    fun `magic ring round in Portuguese`() {
+        val r = last("C1: 6 pb no anel mágico (6)")
+        assertEquals(sc(6), r.worked)
+        assertClean(r)
+    }
+
+    @Test
+    fun `repeat in parentheses with increases counts each increase as two`() {
+        val r = last("Rnd 3: (sc, inc) x6 (18)")
+        assertEquals(3, r.first)
+        assertEquals(sc(18), r.worked)
+        assertEquals(6, r.increases)
+        assertEquals(18, r.producedTotal)
+        assertClean(r)
+    }
+
+    @Test
+    fun `Portuguese repeat with aum`() {
+        val r = last("C4: (2 pb, aum) x6 (24)")
+        assertEquals(4, r.first)
+        assertEquals(sc(24), r.worked)
+        assertClean(r)
+    }
+
+    @Test
+    fun `range of rounds counts every round`() {
+        val r = last("R4: (3 sc, inc) x6 (30)\nR5-9: sc around (30)")
+        assertEquals(5, r.first)
+        assertEquals(9, r.last)
+        assertEquals(5, r.roundCount)
+        assertEquals(sc(30), r.workedPerRound)
+        assertEquals(sc(150), r.worked)
+        assertClean(r)
+    }
+
+    @Test
+    fun `range written in other ways`() {
+        val pattern = """
+            R1: 6 sc in MR (6)
+            Rounds 2 to 4: sc around (6)
+            C5 a 6: pb em todos os pontos (6)
+            R7-R8: sc in each st around (6)
+            R9–10: sc around (6)
+        """.trimIndent()
+        val all = rounds(pattern)
+        assertEquals(listOf(1 to 1, 2 to 4, 5 to 6, 7 to 8, 9 to 10), all.map { it.first to it.last })
+        all.forEach { assertClean(it) }
+    }
+
+    @Test
+    fun `six aumentos counts twelve worked stitches`() {
+        val r = last("R1: 6 pb no anel mágico (6)\nR2: 6 aumentos (12)")
+        assertEquals(sc(12), r.worked)
+        assertEquals(6, r.increases)
+        assertEquals(12, r.producedTotal)
+        assertClean(r)
+    }
+
+    @Test
+    fun `six diminuicoes counts six worked stitches`() {
+        val r = last("R7: (pb, aum) x6 (18)\nR8: (pb, dim) x6 (12)\nR9: 6 diminuições (6)")
+        assertEquals(sc(6), r.worked)
+        assertEquals(6, r.decreases)
+        assertEquals(6, r.producedTotal)
+        assertClean(r)
+    }
+
+    @Test
+    fun `decreases count one worked stitch each`() {
+        val r = last("R7: (2 sc, inc) x6 (24)\nR8: (2 sc, dec) x6 (18)")
+        assertEquals(sc(18), r.worked)
+        assertEquals(6, r.decreases)
+        assertClean(r)
+    }
+
+    @Test
+    fun `line without a round number but with a total is the next round`() {
+        val all = rounds("1ª volta: 6 pb no anel mágico (6)\n6 aumentos (12)")
+        assertEquals(2, all.size)
+        assertEquals(2, all[1].first)
+        assertTrue(all[1].numberInferred)
+        assertEquals(sc(12), all[1].worked)
+        assertFalse(all[0].numberInferred)
+    }
+
+    @Test
+    fun `mismatched stated total is flagged and not corrected`() {
+        val r = last("R2: 6 inc (12)\nR3: (sc, inc) x6 (20)")
+        assertEquals(sc(18), r.worked)
+        assertEquals(18, r.producedTotal)
+        assertEquals(20, r.statedTotal)
+        assertEquals(listOf(FlagKind.TOTAL_MISMATCH), kinds(r))
+        assertTrue(r.needsReview)
+    }
+
+    @Test
+    fun `unreadable line is kept with its line number`() {
+        val parsed = PatternParser.parse("Head\nR1: 6 sc in MR (6)\n\nStuff the head firmly before closing.\nR2: inc around (12)")
+        val unread = parsed.unreadLines
+        assertEquals(listOf(UnreadLine(4, "Stuff the head firmly before closing.")), unread)
+        assertEquals(unread, parsed.parts.single().unreadLines)
+        assertEquals(2, parsed.parts.single().rounds.size)
+    }
+
+    @Test
+    fun `part with x2 is counted twice in the totals`() {
+        val parsed = PatternParser.parse("Arm x2\nR1: 6 sc in MR (6)\nR2-4: sc around (6)")
+        val arm = parsed.parts.single()
+        assertEquals("Arm", arm.name)
+        assertEquals(2, arm.repeat)
+        assertEquals(sc(24), arm.workedOnce)
+        assertEquals(sc(48), arm.workedTotal)
+        assertEquals(sc(48), parsed.totals)
+    }
+
+    @Test
+    fun `Portuguese part names with repeats`() {
+        val pattern = """
+            Cabeça:
+            C1: 6 pb no anel mágico (6)
+            Braços (faça 2)
+            C1: 5 pb no anel mágico (5)
+            ## Orelhas 2x
+            C1: 4 pb no anel mágico (4)
+        """.trimIndent()
+        val parsed = PatternParser.parse(pattern)
+        assertEquals(listOf("Cabeça" to 1, "Braços" to 2, "Orelhas" to 2), parsed.parts.map { it.name to it.repeat })
+        assertEquals(sc(6 + 10 + 8), parsed.totals)
+    }
+
+    @Test
+    fun `grand totals add every part and its repeats`() {
+        val pattern = """
+            HEAD
+            R1: 6 sc in MR (6)
+            R2: inc around (12)
+            Ear (make 2)
+            R1: 6 hdc in MR (6)
+            Body:
+            R1: 6 dc in MR (6)
+        """.trimIndent()
+        val parsed = PatternParser.parse(pattern)
+        assertEquals(listOf("HEAD", "Ear", "Body"), parsed.parts.map { it.name })
+        assertEquals(StitchCounts.of(SINGLE_CROCHET to 18, HALF_DOUBLE_CROCHET to 12, DOUBLE_CROCHET to 6), parsed.totals)
+    }
+
+    @Test
+    fun `half double, double and treble in English`() {
+        val r = last("R4: 6 hdc, 6 dc, 6 tr (18)")
+        assertEquals(StitchCounts.of(HALF_DOUBLE_CROCHET to 6, DOUBLE_CROCHET to 6, TREBLE_CROCHET to 6), r.worked)
+        assertClean(r)
+    }
+
+    @Test
+    fun `mpa, pa and pad in Portuguese`() {
+        val r = last("C5: 6 mpa, 6 pa, 6 pad (18)")
+        assertEquals(StitchCounts.of(HALF_DOUBLE_CROCHET to 6, DOUBLE_CROCHET to 6, TREBLE_CROCHET to 6), r.worked)
+        assertClean(r)
+    }
+
+    @Test
+    fun `chain and joining slip stitch are worked but do not change the total`() {
+        val r = last("R5: sc around (18)\nR6: ch 1, sc around, sl st to join (18)")
+        assertEquals(StitchCounts.of(SINGLE_CROCHET to 18, CHAIN to 1, SLIP_STITCH to 1), r.worked)
+        assertEquals(18, r.producedTotal)
+        assertClean(r)
+    }
+
+    @Test
+    fun `corr and pbx in Portuguese`() {
+        val r = last("C5: pb em todos os pontos (12)\nC6: 1 corr, pb em todos os pontos, feche com 1 pbx (12)")
+        assertEquals(StitchCounts.of(SINGLE_CROCHET to 12, CHAIN to 1, SLIP_STITCH to 1), r.worked)
+        assertClean(r)
+    }
+
+    @Test
+    fun `round of chains only ends with its chains`() {
+        val r = last("R1: ch 6 (6)")
+        assertEquals(StitchCounts.of(CHAIN to 6), r.worked)
+        assertEquals(6, r.producedTotal)
+        assertClean(r)
+    }
+
+    @Test
+    fun `increase of another stitch type counts in that type`() {
+        val r = last("R3: (hdc, hdc inc) x6 (18)\nC4: (2 mpa, aum de mpa) x6 (24)")
+        assertEquals(StitchCounts.of(HALF_DOUBLE_CROCHET to 24), r.worked)
+        assertEquals(StitchCounts.of(HALF_DOUBLE_CROCHET to 18), rounds("R3: (hdc, hdc inc) x6 (18)").single().worked)
+        assertClean(r)
+    }
+
+    @Test
+    fun `sc2tog and invisible decrease are decreases`() {
+        val r = last("R1: 12 sc in MR (12)\nR2: (sc2tog, invdec, sc 2) x2 (8)")
+        assertEquals(sc(8), r.worked)
+        assertEquals(4, r.decreases)
+        assertClean(r)
+    }
+
+    @Test
+    fun `increase around and pb em todos os pontos follow the round before`() {
+        val all = rounds("C1: 6 pb no anel mágico (6)\nC2: aum em todos os pontos (12)\nC3: pb em todos os pontos (12)")
+        assertEquals(sc(12), all[1].worked)
+        assertEquals(sc(12), all[2].worked)
+        all.forEach { assertClean(it) }
+    }
+
+    @Test
+    fun `repeat written with brackets, asterisks and times`() {
+        val start = "R1: 6 sc in MR (6)\nR2: inc around (12)\nR3: (sc, inc) x6 (18)\n"
+        listOf(
+            "R4: [2 sc, inc] x 6 (24)",
+            "R4: *2 sc, inc* 6 times (24)",
+            "C4: 6x (2 pb, aum) (24)",
+            "C4: (2 pb, aum) 6 vezes (24)",
+            "R4: *sc 2, inc; repeat from * 5 more times (24)",
+            "R4: (sc in next 2 sts, 2 sc in next st) around (24)",
+        ).forEach { line ->
+            val r = last(start + line)
+            assertEquals(line, sc(24), r.worked)
+            assertTrue("$line: ${r.flags}", r.flags.isEmpty())
+        }
+    }
+
+    @Test
+    fun `two stitches in one stitch is an increase`() {
+        val r = last("R1: 6 sc in MR (6)\nR2: 2 sc in each st around (12)\nR3: (sc, 2 sc in next st) x6 (18)")
+        assertEquals(sc(18), r.worked)
+        assertEquals(6, r.increases)
+        assertClean(r)
+    }
+
+    @Test
+    fun `remaining stitches are counted from the round before`() {
+        val r = last("R1: 12 sc in MR (12)\nR2: inc, sc in each remaining st (13)")
+        assertEquals(sc(13), r.worked)
+        assertClean(r)
+    }
+
+    @Test
+    fun `around with no round before counts from the stated total and says so`() {
+        val r = last("R5-9: sc around (24)")
+        assertEquals(sc(120), r.worked)
+        assertEquals(listOf(FlagKind.COUNT_FROM_STATED_TOTAL), kinds(r))
+    }
+
+    @Test
+    fun `around with no round before and no total is flagged`() {
+        val r = last("R3: sc around")
+        assertTrue(r.worked.isEmpty())
+        assertNull(r.producedTotal)
+        assertTrue(FlagKind.UNKNOWN_PREVIOUS_TOTAL in kinds(r))
+    }
+
+    @Test
+    fun `unreadable words inside a round are flagged and the rest still counts`() {
+        val r = last("R2: 6 inc (12)\nR3: (sc, inc) x6, with pink yarn (18)")
+        assertEquals(sc(18), r.worked)
+        assertEquals(listOf(FlagKind.UNREADABLE_INSTRUCTION), kinds(r))
+    }
+
+    @Test
+    fun `instructions after the total are ignored`() {
+        val r = last("R9: 12 sc in MR (12)\nR10: (sc 2, dec) x3 (9). Fasten off, leaving a long tail.")
+        assertEquals(sc(9), r.worked)
+        assertEquals(9, r.statedTotal)
+        assertClean(r)
+    }
+
+    @Test
+    fun `stated total in other forms`() {
+        val start = "R1: 6 sc in MR (6)\n"
+        listOf(
+            "R2: inc around [12]",
+            "R2: inc around (12 sts)",
+            "R2: aum em todos (12 pontos)",
+            "R2: inc around = 12",
+            "R2: inc around - 12",
+        ).forEach {
+            assertEquals(it, 12, last(start + it).statedTotal)
+            assertTrue(it, last(start + it).flags.isEmpty())
+        }
+    }
+
+    @Test
+    fun `missing round number is flagged`() {
+        val r = last("R1: 6 sc in MR (6)\nR3: inc around (12)")
+        assertEquals(listOf(FlagKind.ROUND_SEQUENCE), kinds(r))
+    }
+
+    @Test
+    fun `range whose rounds grow is flagged`() {
+        val r = last("R1: 6 sc in MR (6)\nR2-3: inc around (24)")
+        assertEquals(StitchCounts.of(SINGLE_CROCHET to 12 + 24), r.worked)
+        assertEquals(listOf(FlagKind.ROUNDS_DIFFER), kinds(r))
+    }
+
+    @Test
+    fun `full English words`() {
+        val all = rounds(
+            """
+                Round 1: 6 single crochet in a magic ring (6)
+                Round 2: increase in each stitch around (12)
+                Round 3: (single crochet, increase) x6 (18)
+                Round 4: (single crochet, decrease) x6 (12)
+            """.trimIndent(),
+        )
+        assertEquals(listOf(sc(6), sc(12), sc(18), sc(12)), all.map { it.worked })
+        all.forEach { assertClean(it) }
+    }
+
+    @Test
+    fun `rounds before any part name go to a part without a name`() {
+        val parsed = PatternParser.parse("Materials: 3 mm hook\nR1: 6 sc in MR (6)\nTail\nR1: 4 sc in MR (4)")
+        assertNull(parsed.parts[0].name)
+        assertEquals(listOf(UnreadLine(1, "Materials: 3 mm hook")), parsed.parts[0].unreadLines)
+        assertEquals("Tail", parsed.parts[1].name)
+        assertEquals(sc(10), parsed.totals)
+    }
+
+    @Test
+    fun `round label with nothing after it is flagged`() {
+        val r = last("R1:")
+        assertEquals(listOf(FlagKind.NO_STITCHES), kinds(r))
+    }
+
+    @Test
+    fun `whole pattern sets aside only what needs review`() {
+        val pattern = """
+            Head
+            R1: 6 sc in MR (6)
+            R2: (sc, inc) x6 (20)
+            R3-4: sc around (20)
+            Stuff the head.
+            Arm x2
+            R1: 5 sc in MR (5)
+            R2-6: sc around (5)
+        """.trimIndent()
+        val parsed = PatternParser.parse(pattern)
+        assertEquals(1, parsed.roundsToReview.size)
+        assertEquals(3, parsed.roundsToReview.single().lineNumber)
+        assertEquals(1, parsed.unreadLines.size)
+        // Head: 6, then 18 (stated 20, flagged), then 2 rounds of 20 from the stated total; arms: (5 + 25) x2
+        assertEquals(sc(6 + 18 + 40 + 60), parsed.totals)
+    }
+}
