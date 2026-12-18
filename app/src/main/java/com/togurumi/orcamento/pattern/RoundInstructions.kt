@@ -120,7 +120,7 @@ internal object RoundInstructions {
 
     private fun parseItem(item: String): List<Instruction> {
         var text = item
-        var prefix = 1
+        var prefix: Int? = null
         prefixMultiplier.find(text)?.let {
             prefix = readQuantity(it.groupValues[1]) ?: return listOf(Unreadable(item))
             text = text.substring(it.range.last + 1)
@@ -128,14 +128,10 @@ internal object RoundInstructions {
         if (text.isEmpty() || text[0] !in "([{") return parseRun(item)
         val close = matchingBracket(text) ?: return listOf(Unreadable(item))
         val inner = parseSequence(text.substring(1, close))
-        val (repeat, rest) = parseRepeat(text.substring(close + 1).trim()) ?: return listOf(Unreadable(item))
-        val group = when (repeat) {
-            is Repeat.Times -> {
-                val times = repeat.n.toLong() * prefix
-                if (times <= MAX_QUANTITY) RepeatGroup(inner, Repeat.Times(times.toInt())) else Unreadable(item)
-            }
-            Repeat.Around -> if (prefix == 1) RepeatGroup(inner, Repeat.Around) else Unreadable(item)
-        }
+        val (written, rest) = parseRepeat(text.substring(close + 1).trim()) ?: return listOf(Unreadable(item))
+        // "2x (sc, inc) x2": a count on both sides may mean 2 or 4 repeats, so it is not read.
+        if (prefix != null && written != null) return listOf(Unreadable(item))
+        val group = RepeatGroup(inner, written ?: Repeat.Times(prefix ?: 1))
         return listOf(group) + if (rest.isBlank()) emptyList() else parseItem(rest.trim())
     }
 
@@ -166,21 +162,22 @@ internal object RoundInstructions {
     private val repeatAround = Regex("""^$REP?\s*@(?:AROUND|EACH)\b""")
 
     /** The repeat written after a group, or null when its number is not a real count. */
-    private fun parseRepeat(after: String): Pair<Repeat, String>? {
+    private fun parseRepeat(after: String): Pair<Repeat?, String>? {
         for ((regex, make) in repeatForms) {
             val m = regex.find(after) ?: continue
             val n = readQuantity(m.groupValues[1]) ?: return null
             return make(n) to after.substring(m.range.last + 1)
         }
         repeatAround.find(after)?.let { return Repeat.Around to after.substring(it.range.last + 1) }
-        return Repeat.Times(1) to after
+        return null to after
     }
 
     private val brackets = Regex("""[(){}\[\]*]""")  // left in a run only when they do not pair up
     private val suffixMultiplier = Regex("""\bx\s*(\d+)\b""")
     private val leadingMultiplier = Regex("""\b(\d+)\s*x\b""")
     private val timesMultiplier = Regex("""\b(\d+)\s+(?:times|vezes|vez)\b""")
-    private val tokenSplit = Regex("""[\s\-/'"!?:]+""")
+    // Hyphens, slashes and colons stay inside words: "sc/inc", "2-3" or ": 12" may carry a count, so they are not read.
+    private val tokenSplit = Regex("""[\s'"!?]+""")
 
     private sealed interface Token {
         data class Number(val n: Int) : Token
@@ -194,6 +191,8 @@ internal object RoundInstructions {
         data class Unknown(val word: String) : Token
         /** A number above [MAX_QUANTITY]. */
         data object TooBig : Token
+        /** "In 2nd ch from hook": chains are skipped, which this parser does not count. */
+        data object FromHook : Token
     }
 
     private fun tokenize(item: String): List<Token> {
@@ -210,6 +209,7 @@ internal object RoundInstructions {
                 word == "@AROUND" -> Token.Mark(Place.Around)
                 word == "@EACH" -> Token.Mark(Place.Each)
                 word == "@JOIN" -> Token.Join
+                word == "@FROM_HOOK" -> Token.FromHook
                 word in Vocabulary.increase -> Token.Inc
                 word in Vocabulary.decrease -> Token.Dec
                 word in Vocabulary.ignorable -> Token.Skip
@@ -248,11 +248,11 @@ internal object RoundInstructions {
         if (brackets.containsMatchIn(item)) return listOf(Unreadable(item))
         val tokens = tokenize(item)
         val meaningful = tokens.filter { it != Token.Skip }
-        if (Token.TooBig in meaningful) return listOf(Unreadable(item))
+        if (Token.TooBig in meaningful || Token.FromHook in meaningful) return listOf(Unreadable(item))
         if (meaningful.none(::isKeyword)) {
-            val unknown = meaningful.filterIsInstance<Token.Unknown>()
-            val stray = meaningful.any { it is Token.Number || it is Token.Multiply }
-            return listOf(if (unknown.isEmpty() && !stray) Ignored(item) else Unreadable(item))
+            // Only words with no count, a magic ring or a join may stand alone; "em todos os pontos" alone says where, not what.
+            val standalone = meaningful.all { it == Token.Join || it == Token.Mark(Place.MagicRing) }
+            return listOf(if (standalone) Ignored(item) else Unreadable(item))
         }
         val numbersFirst = meaningful.first() is Token.Number
         val heads = mutableListOf<Head>()

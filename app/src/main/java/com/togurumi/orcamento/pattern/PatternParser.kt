@@ -65,9 +65,14 @@ object PatternParser {
     private const val MAX_ROUND_RANGE = 1_000
 
     private val bullet = Regex("""^[•·▪-]\s+""")
+    private val bold = Regex("""\*\*(.+?)\*\*|__(.+?)__""")
 
-    /** Trims the line and drops list bullets and markdown bold, which carry no meaning for the count. */
-    private fun cleanLine(raw: String): String = bullet.replace(raw.trim(), "").replace("**", "").replace("__", "").trim()
+    /**
+     * Trims the line and drops list bullets and paired markdown bold, which carry no meaning for the count.
+     * A lone "**" stays, and the round reader flags it.
+     */
+    private fun cleanLine(raw: String): String =
+        bold.replace(bullet.replace(raw.trim(), "")) { it.groupValues[1].ifEmpty { it.groupValues[2] } }.trim()
 
     private class PartBuilder(val name: String?, val repeat: Int, val lineNumber: Int?) {
         val rounds = mutableListOf<PatternRound>()

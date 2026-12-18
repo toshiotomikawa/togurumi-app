@@ -527,4 +527,44 @@ class PatternParserTest {
         assertNull(r.statedTotal)
         assertTrue(r.needsReview)
     }
+
+    // Third audit, of 03049a6: no text that could change a count may be dropped before it is checked.
+
+    @Test
+    fun `T1 a place standing alone after a comma is flagged`() {
+        for (text in listOf("C1: 6 pb\nC2: aum, em todos os pontos", "R1: 6 sc\nR2: sc, in next 3 sts")) {
+            val r = last(text)
+            assertTrue("$text: ${r.flags}", FlagKind.UNREADABLE_INSTRUCTION in kinds(r))
+        }
+    }
+
+    @Test
+    fun `T1 a magic ring or a join standing alone still reads cleanly`() {
+        assertClean(last("R1: MR, 6 sc (6)"))
+        assertClean(last("R1: 6 sc in MR (6)\nR2: sc around, join (6)"))
+    }
+
+    @Test
+    fun `T2 counting from the hook is flagged`() {
+        for (text in listOf(
+            "R1: ch 6\nR2: sc in 2nd ch from hook, sc in each remaining ch",
+            "R1: ch 6\nR2: sc in 3rd ch from hook, sc in each remaining ch",
+            "C1: 6 corr\nC2: pb na 2ª corr a partir da agulha, pb nos pontos restantes",
+        )) {
+            val r = last(text)
+            assertTrue("$text: ${r.flags}", FlagKind.UNREADABLE_INSTRUCTION in kinds(r))
+        }
+    }
+
+    @Test
+    fun `T3 double stars that are not paired bold are flagged`() {
+        val r = last("R1: 6 sc\nR2: sc, inc ** 3")
+        assertTrue(FlagKind.UNREADABLE_INSTRUCTION in kinds(r))
+    }
+
+    @Test
+    fun `T4 a count before and after one group is flagged`() {
+        val r = last("R1: 2x (sc, inc) x2")
+        assertTrue(FlagKind.UNREADABLE_INSTRUCTION in kinds(r))
+    }
 }

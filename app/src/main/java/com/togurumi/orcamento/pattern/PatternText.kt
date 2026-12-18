@@ -55,8 +55,8 @@ internal object Vocabulary {
      * The markers are upper case so that no later rule matches them again. Order matters.
      */
     private val places: List<Pair<Regex, String>> = listOf(
-        """\b(?:in\s+|into\s+)?(?:the\s+)?\d+\s*(?:st|nd|rd|th)\s+(?:ch|st|stitch)\s+from\s+(?:the\s+)?hook\b""" to " ",
-        """\b(?:na|no)\s+\d+\s*[ao]?\s+corr\s+(?:a\s+partir\s+)?da\s+agulha\b""" to " ",
+        """\b(?:in\s+|into\s+)?(?:the\s+)?\d+\s*(?:st|nd|rd|th)\s+(?:ch|st|stitch)\s+from\s+(?:the\s+)?hook\b""" to " @FROM_HOOK ",
+        """\b(?:na|no)\s+\d+\s*[ao]?\s+corr\s+(?:a\s+partir\s+)?da\s+agulha\b""" to " @FROM_HOOK ",
         """\b(?:in|into|inside|no|num|em|dentro\s+do)\s+(?:a\s+|the\s+|um\s+)?mr\b""" to " @MR ",
         """\bmr\b""" to " @MR ",
         """\bto\s+(?:the\s+)?first\s+$ST\b""" to " @JOIN ",
