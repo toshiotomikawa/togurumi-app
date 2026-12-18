@@ -58,8 +58,11 @@ internal object RoundInstructions {
      * True when a multiplier follows other stitches with no brackets, as in "sc, inc x6": it may repeat
      * the last stitch or everything before it. Only a stated total can settle which.
      */
-    fun unclearRepeat(items: List<Instruction>): Boolean =
-        items.filter { it is StitchRun || it is RepeatGroup }.drop(1).any { it is StitchRun && it.multiplier != 1 }
+    fun unclearRepeat(items: List<Instruction>): Boolean {
+        val stitches = items.filter { it is StitchRun || it is RepeatGroup }
+        return stitches.drop(1).any { it is StitchRun && it.multiplier != 1 } ||
+            stitches.any { it is RepeatGroup && unclearRepeat(it.items) }
+    }
 
     // "*sc, inc* x6" and "*sc, inc; repeat from * 5 more times" become brackets.
     private val repeatFromStar = Regex(
@@ -173,7 +176,7 @@ internal object RoundInstructions {
         return Repeat.Times(1) to after
     }
 
-    private val brackets = Regex("""[(){}\[\]*]""")
+    private val brackets = Regex("""[(){}\[\]*]""")  // left in a run only when they do not pair up
     private val suffixMultiplier = Regex("""\bx\s*(\d+)\b""")
     private val leadingMultiplier = Regex("""\b(\d+)\s*x\b""")
     private val timesMultiplier = Regex("""\b(\d+)\s+(?:times|vezes|vez)\b""")
@@ -194,8 +197,7 @@ internal object RoundInstructions {
     }
 
     private fun tokenize(item: String): List<Token> {
-        var s = brackets.replace(item, " ")
-        s = suffixMultiplier.replace(s, " @MUL_$1 ")
+        var s = suffixMultiplier.replace(item, " @MUL_$1 ")
         s = leadingMultiplier.replace(s, " @MUL_$1 ")
         s = timesMultiplier.replace(s, " @MUL_$1 ")
         return s.split(tokenSplit).map { it.trim('.', ',', ';') }.filter { it.isNotEmpty() }.map { word ->
@@ -220,7 +222,7 @@ internal object RoundInstructions {
         val keywords = mutableListOf<Token>()
         val numbers = mutableListOf<Int>()
         val places = mutableListOf<Place>()
-        var multiplier = 1
+        val multipliers = mutableListOf<Int>()
         var join = false
         val unknown = mutableListOf<String>()
     }
@@ -243,6 +245,7 @@ internal object RoundInstructions {
 
     /** Reads an item with no brackets. "2 sc 2 hdc" holds two runs; numbers go with the stitch they stand next to. */
     private fun parseRun(item: String): List<Instruction> {
+        if (brackets.containsMatchIn(item)) return listOf(Unreadable(item))
         val tokens = tokenize(item)
         val meaningful = tokens.filter { it != Token.Skip }
         if (Token.TooBig in meaningful) return listOf(Unreadable(item))
@@ -279,7 +282,7 @@ internal object RoundInstructions {
             when (t) {
                 is Token.Number -> if (numbersFirst || target == null) pendingNumbers += t.n else target.numbers += t.n
                 is Token.Mark -> if (target == null) earlyExtras += t else target.places += t.place
-                is Token.Multiply -> if (target == null) earlyExtras += t else target.multiplier *= t.n
+                is Token.Multiply -> if (target == null) earlyExtras += t else target.multipliers += t.n
                 Token.Join -> if (target == null) earlyExtras += t else target.join = true
                 is Token.Unknown -> if (target == null) earlyExtras += t else target.unknown += t.word
                 else -> Unit
@@ -289,7 +292,7 @@ internal object RoundInstructions {
         val first = heads.first()
         for (t in earlyExtras) when (t) {
             is Token.Mark -> first.places += t.place
-            is Token.Multiply -> first.multiplier *= t.n
+            is Token.Multiply -> first.multipliers += t.n
             Token.Join -> first.join = true
             is Token.Unknown -> first.unknown += t.word
             else -> Unit
@@ -305,12 +308,14 @@ internal object RoundInstructions {
         val bases = head.keywords.filterIsInstance<Token.Base>().map { it.type }.distinct()
         val inc = Token.Inc in head.keywords
         val dec = Token.Dec in head.keywords
-        if (bases.size > 1 || (inc && dec) || head.numbers.size > 1 || head.places.size > 1) return Unreadable(item)
+        if (bases.size > 1 || (inc && dec) || head.numbers.size > 1 || head.places.size > 1 || head.multipliers.size > 1) {
+            return Unreadable(item)
+        }
         return StitchRun(
             type = bases.firstOrNull() ?: StitchType.SINGLE_CROCHET,
             kind = if (inc) Kind.INCREASE else if (dec) Kind.DECREASE else Kind.PLAIN,
             count = head.numbers.firstOrNull(),
-            multiplier = head.multiplier,
+            multiplier = head.multipliers.firstOrNull() ?: 1,
             place = head.places.firstOrNull() ?: Place.Default,
             join = head.join,
             unknownWords = head.unknown,
@@ -383,13 +388,7 @@ internal class Tally(val available: Int?) {
 
     private fun evaluateGroup(group: RepeatGroup) {
         when (val repeat = group.repeat) {
-            is Repeat.Times -> repeat(repeat.n) {
-                if (tooLarge || ++steps > MAX_STEPS) {
-                    tooLarge = true
-                    return
-                }
-                evaluateAll(group.items)
-            }
+            is Repeat.Times -> repeatCounted(repeat.n, group.items)
             Repeat.Around -> {
                 val left = remaining
                 if (left == null) {
@@ -405,8 +404,19 @@ internal class Tally(val available: Int?) {
                     problems += "O grupo repetido em volta não cabe exatamente nos $left pontos da volta anterior"
                     return
                 }
-                repeat(left / once.consumed) { evaluateAll(group.items) }
+                repeatCounted(left / once.consumed, group.items)
             }
+        }
+    }
+
+    /** Counts [items] [times] times, each repetition charged to the budget, stopping once it is spent. */
+    private fun repeatCounted(times: Int, items: List<Instruction>) {
+        for (i in 0 until times) {
+            if (tooLarge || ++steps > MAX_STEPS) {
+                tooLarge = true
+                return
+            }
+            evaluateAll(items)
         }
     }
 
@@ -415,6 +425,12 @@ internal class Tally(val available: Int?) {
         val loose = run.type == StitchType.CHAIN || run.type == StitchType.SLIP_STITCH
         val n = run.count ?: 1
         val m = run.multiplier
+        val placed = run.place == Place.Each || run.place == Place.OneStitch || run.place is Place.Next
+        if (run.count != null && run.kind != Kind.PLAIN && placed) {
+            // "2 inc in each st": the place already says how many; the number would be dropped.
+            problems += "O número ${run.count} junto do aumento ou da diminuição não tem uso; confira a volta"
+            return
+        }
         when (val place = run.place) {
             Place.Default -> when (run.kind) {
                 Kind.PLAIN -> {

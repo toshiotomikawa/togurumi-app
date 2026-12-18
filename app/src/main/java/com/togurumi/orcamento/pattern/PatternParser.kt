@@ -30,7 +30,7 @@ object PatternParser {
             val label = RoundLabel.match(folded)
             if (label != null) {
                 val body = folded.substring(label.bodyStart)
-                current.addRound(lineNumber, line, label.first, label.last, inferred = false, foldedBody = body)
+                current.addRound(lineNumber, line, label, body)
                 continue
             }
             if (ukTerms.containsMatchIn(folded)) {
@@ -39,13 +39,14 @@ object PatternParser {
                 continue
             }
             val header = PartHeader.match(raw.trim())
-            if (header != null && !(header.onlyUpperCase && current.repeat > 1)) {
+            if (header != null && (header.certain || current.repeat == 1)) {
                 current = PartBuilder(header.name, header.repeat, lineNumber)
                 parts += current
                 continue
             }
             if (header != null) {
-                // "CHANGE COLOR" inside "Arm x2": not taken as a new part, so the repeat is kept; the next round says so.
+                // "CHANGE COLOR", "**CHANGE COLOR**" or "CHANGE COLOR:" inside "Arm x2" may not be a new part:
+                // the repeat is kept and the next round says so.
                 val unread = UnreadLine(lineNumber, raw.trim())
                 current.unread += unread
                 current.uncertainBoundary = unread
@@ -77,10 +78,13 @@ object PatternParser {
 
         private val previousTotal: Int? get() = rounds.lastOrNull()?.let { it.statedTotal ?: it.producedTotal }
 
-        fun addRound(lineNumber: Int, line: String, first: Int, last: Int, inferred: Boolean, foldedBody: String) {
+        fun addRound(lineNumber: Int, line: String, label: RoundLabel.Label, foldedBody: String) {
             val stated = StatedTotal.extract(foldedBody)
             val instructions = RoundInstructions.parse(stated.body)
-            rounds += countRound(lineNumber, line, first, last, inferred, instructions, stated.total, stated.unreadTotal)
+            rounds += countRound(
+                lineNumber, line, label.first, label.last, inferred = false, instructions, stated.total, stated.unreadTotal,
+                invalidRange = label.invalidRange,
+            )
         }
 
         /** A line with no round number counts as the next round only when it reads cleanly and ends with a stated total. */
@@ -116,6 +120,7 @@ object PatternParser {
             instructions: List<Instruction>,
             stated: Int?,
             unreadTotal: String?,
+            invalidRange: Boolean = false,
         ): PatternRound {
             val flags = mutableListOf<RoundFlag>()
             uncertainBoundary?.let {
@@ -134,8 +139,8 @@ object PatternParser {
                     "Não está claro o que a multiplicação repete; sem o total da volta, confira a contagem",
                 )
             }
-            if (last - first >= MAX_ROUND_RANGE) {
-                flags += RoundFlag(FlagKind.UNREADABLE_INSTRUCTION, "As voltas $first a $last são voltas demais para uma linha; não contei")
+            if (invalidRange || last - first >= MAX_ROUND_RANGE) {
+                flags += RoundFlag(FlagKind.UNREADABLE_INSTRUCTION, "O intervalo de voltas desta linha não é válido; não contei")
                 return PatternRound(lineNumber, line, first, last, inferred, StitchCounts.EMPTY, StitchCounts.EMPTY, null, stated, 0, 0, flags)
             }
             rounds.lastOrNull()?.let { previous ->
@@ -205,7 +210,8 @@ object PatternParser {
 /** The round number at the start of a line: "R1:", "Rnd 3:", "C4:", "R5-9:", "Rounds 5 to 9", "1ª volta:", "5.". */
 internal object RoundLabel {
 
-    data class Label(val first: Int, val last: Int, val bodyStart: Int)
+    /** [invalidRange]: the line names a range whose end is not a real round number, such as "R1-9999999999" or "R5-3". */
+    data class Label(val first: Int, val last: Int, val bodyStart: Int, val invalidRange: Boolean = false)
 
     private const val P = """(?:rounds?|rnds?|rds?|rows?|r|carreiras?|carr|c|voltas?|vt|v|rodadas?|fileiras?)"""
     private const val SEP = """(?:\s*[:.)\-]\s*|\s+|$)"""
@@ -222,9 +228,10 @@ internal object RoundLabel {
     fun match(folded: String): Label? {
         for (regex in forms) {
             val m = regex.find(folded) ?: continue
-            val first = m.groupValues[1].toIntOrNull() ?: continue
-            val last = m.groupValues[2].takeIf { it.isNotEmpty() }?.toIntOrNull() ?: first
-            if (last < first) continue
+            val first = readQuantity(m.groupValues[1]) ?: continue
+            val end = m.groupValues[2]
+            val last = if (end.isEmpty()) first else readQuantity(end)
+            if (last == null || last < first) return Label(first, first, m.range.last + 1, invalidRange = true)
             return Label(first, last, m.range.last + 1)
         }
         return null
@@ -238,13 +245,14 @@ internal object StatedTotal {
     data class Split(val total: Int?, val body: String, val unreadTotal: String? = null)
 
     private const val UNIT = """(?:\s*(?:sts?|stitches|pts?|pontos?|p))?"""
-    private val bracketed = Regex("""[(\[{]\s*(\d+)$UNIT\s*[)\]}]""")
+    private val bracketed = Regex("""\(\s*(\d+)$UNIT\s*\)|\[\s*(\d+)$UNIT\s*]|\{\s*(\d+)$UNIT\s*}""")
     private val trailing = Regex("""(?:=|->|→|\s-)\s*(\d+)$UNIT\s*[.;]?\s*$""")
 
     fun extract(folded: String): Split {
         val m = bracketed.findAll(folded).lastOrNull() ?: trailing.find(folded) ?: return Split(null, folded)
         val body = folded.removeRange(m.range)
-        val total = readQuantity(m.groupValues[1]) ?: return Split(null, body, m.value.trim())
+        val digits = m.groupValues.drop(1).first { it.isNotEmpty() }
+        val total = readQuantity(digits) ?: return Split(null, body, m.value.trim())
         return Split(total, body)
     }
 }
@@ -252,8 +260,11 @@ internal object StatedTotal {
 /** A part name on a line of its own: "Head", "Cabeça:", "## Corpo", "Arm x2", "Orelhas (faça 2)". */
 internal object PartHeader {
 
-    /** [onlyUpperCase]: nothing but the line being in capitals says it is a part name. */
-    data class Header(val name: String, val repeat: Int, val onlyUpperCase: Boolean)
+    /**
+     * [certain]: a known part word ("Head", "Braço") or a count of pieces ("x2") says it is a part. Capitals,
+     * bold or a colon alone may be an instruction such as "CHANGE COLOR:", so they do not end a repeated part.
+     */
+    data class Header(val name: String, val repeat: Int, val certain: Boolean)
 
     private val repeatForms = listOf(
         Regex("""[\s\-(]*(?:x\s*(\d+)|(\d+)\s*x)\s*\)?\s*$"""),
@@ -306,8 +317,7 @@ internal object PartHeader {
         val letters = name.filter { it.isLetter() }
         val allCaps = letters.length >= 2 && letters.all { it.isUpperCase() }
         val knownPart = words.first().trim(',', '.', '(', ')') in partWords
-        val clear = colon || repeat > 1 || markdown || knownPart
-        return if (clear || allCaps) Header(name, repeat, onlyUpperCase = !clear) else null
+        return if (colon || repeat > 1 || markdown || allCaps || knownPart) Header(name, repeat, certain = knownPart || repeat > 1) else null
     }
 
     private fun hasStitches(folded: String): Boolean {

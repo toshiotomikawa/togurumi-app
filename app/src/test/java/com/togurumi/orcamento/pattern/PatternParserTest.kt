@@ -476,4 +476,55 @@ class PatternParserTest {
         val r = last("R1: 6 sc\nR2: (sc, inc] x3")
         assertTrue(FlagKind.UNREADABLE_INSTRUCTION in kinds(r))
     }
+
+    // Second audit, of 3d49cac: a round is clean only when every word and number in it was read.
+
+    @Test
+    fun `N1 a stitch named as the place to work is flagged`() {
+        for (text in listOf("R1: 6 sc\nR2: 2 sc in sc", "C1: 6 pb\nC2: 2 pb no pb")) {
+            val r = last(text)
+            assertTrue("$text: ${r.flags}", FlagKind.UNREADABLE_INSTRUCTION in kinds(r))
+        }
+    }
+
+    @Test
+    fun `N2 bold or a colon does not end a repeated part`() {
+        for (line in listOf("**CHANGE COLOR**", "CHANGE COLOR:")) {
+            val parsed = PatternParser.parse("Arm x2\nR1: 6 sc\n$line\nR2: 6 sc")
+            assertEquals(line, sc(24), parsed.totals)
+            assertEquals(line, listOf(FlagKind.UNCERTAIN_PART), kinds(parsed.roundsToReview.single()))
+        }
+    }
+
+    @Test
+    fun `N3 a number on an increase in each stitch is flagged`() {
+        val r = last("R1: 6 sc\nR2: 2 inc in each st")
+        assertTrue(FlagKind.UNREADABLE_INSTRUCTION in kinds(r))
+    }
+
+    @Test
+    fun `N3 a multiplier after other stitches inside brackets with no stated total is flagged`() {
+        val r = last("R1: 6 sc\nR2: (sc, inc x2) x3")
+        assertTrue(r.needsReview)
+    }
+
+    @Test
+    fun `N4 stacked multipliers are flagged, never negative`() {
+        val r = last("R1: sc x10000 x10000 x10000")
+        assertTrue(r.needsReview)
+        assertTrue(r.worked.total >= 0)
+    }
+
+    @Test
+    fun `N4 a range with an invalid end is flagged`() {
+        val r = last("R1-9999999999: 6 sc")
+        assertTrue(FlagKind.UNREADABLE_INSTRUCTION in kinds(r))
+    }
+
+    @Test
+    fun `stated total with brackets of different types is not read as a total`() {
+        val r = last("R1: 6 sc (6]")
+        assertNull(r.statedTotal)
+        assertTrue(r.needsReview)
+    }
 }

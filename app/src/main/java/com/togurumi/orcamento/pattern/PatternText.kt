@@ -44,6 +44,9 @@ internal object Vocabulary {
 
     private val togetherStitch = Regex("""\b(sc|hdc|dc|tr)\s*2\s*tog\b""")
 
+    /** "Aum de mpa": an increase made in another stitch type. */
+    private val modifierOfStitch = Regex("""\b(inc|dec)\s+de\s+(sc|hdc|dc|tr|pb|mpa|pa|pad)\b""")
+
     private const val ST = """(?:sts?|stitch(?:es)?|pontos?|pts?|sc|pb|ch|corr)"""
 
     /**
@@ -58,7 +61,7 @@ internal object Vocabulary {
         """\bmr\b""" to " @MR ",
         """\bto\s+(?:the\s+)?first\s+$ST\b""" to " @JOIN ",
         """\bno\s+primeiro\s+$ST\b""" to " @JOIN ",
-        """\b(?:join(?:ed)?|fechar|feche|fecha|unir|una)\b""" to " @JOIN ",
+        """\b(?:to\s+)?(?:join(?:ed)?|fechar|feche|fecha|unir|una)\b""" to " @JOIN ",
         """\b(?:in|into)\s+(?:each\s+of\s+)?(?:the\s+)?next\s+(\d+)(?:\s+$ST)?\b""" to " @NEXT_$1 ",
         """\b(?:em\s+cada\s+um\s+dos|nos|nas)\s+proxim[oa]s\s+(\d+)(?:\s+$ST)?\b""" to " @NEXT_$1 ",
         """\b(?:em\s+cada\s+um\s+dos|nos|nas)\s+(\d+)\s+proxim[oa]s(?:\s+$ST)?\b""" to " @NEXT_$1 ",
@@ -92,6 +95,7 @@ internal object Vocabulary {
         var s = letterDigit.replace(folded, " ")
         s = togetherStitch.replace(s) { " ${it.groupValues[1]} dec " }
         for ((regex, replacement) in stitchNames) s = regex.replace(s, replacement)
+        s = modifierOfStitch.replace(s, " $1 $2 ")
         for ((regex, replacement) in places) s = regex.replace(s, replacement)
         return spaces.replace(s, " ").trim()
     }
@@ -110,15 +114,17 @@ internal object Vocabulary {
     val increase = setOf("inc", "incs")
     val decrease = setOf("dec", "decs")
 
-    /** Words that carry no count: places, loops, and instructions such as "turn" or "fasten off". */
+    /**
+     * Words that carry no count: loops, and instructions such as "turn" or "fasten off". Place words
+     * ("in", "no", "each") are not here: a place is read only as a whole phrase in [places], and a place
+     * word left over means a place that was not understood, so the round is set aside.
+     */
     val ignorable = setOf(
         "st", "sts", "stitch", "stitches", "ponto", "pontos", "pt", "pts", "p",
-        "in", "into", "on", "the", "a", "an", "of", "each", "every", "next", "to", "from", "same",
-        "em", "no", "na", "nos", "nas", "de", "do", "da", "dos", "das", "um", "uma", "o", "os", "as",
-        "with", "com", "and", "e", "then", "more", "sp", "space", "it", "both", "loop", "loops", "only",
+        "the", "a", "an", "with", "com", "and", "e", "then", "sp", "space", "it", "both", "loop", "loops", "only",
         "blo", "flo", "bl", "fl", "inv", "invisible", "invisivel", "work", "trabalhe", "make", "faca",
         "turn", "turning", "vire", "virar", "fasten", "off", "arremate", "arrematar", "finalize", "finish",
         "stuff", "stuffing", "encha", "encher", "enchimento", "start", "begin", "comece", "cut", "corte",
-        "yarn", "fio", "leave", "leaving", "deixe", "deixando", "long", "longo", "longa", "tail", "ponta", "rep", "repeat", "x",
+        "yarn", "fio", "leave", "leaving", "deixe", "deixando", "long", "longo", "longa", "tail", "ponta",
     )
 }
