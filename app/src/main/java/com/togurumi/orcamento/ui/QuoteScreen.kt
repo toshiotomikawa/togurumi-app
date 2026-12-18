@@ -43,10 +43,15 @@ private data class MaterialRow(val cost: String = "", val multiplier: String)
 
 private val numberKeyboard = KeyboardOptions(keyboardType = KeyboardType.Decimal)
 
-/** Keeps the material rows across rotation and activity recreation, flattened as cost, multiplier, cost, ... */
+/**
+ * Keeps the material rows across rotation and activity recreation, as the row count, then cost, multiplier, cost, ...
+ * The count comes first because an empty saved list is restored as absent, which would bring the default row back.
+ */
 private val rowsSaver = listSaver<SnapshotStateList<MaterialRow>, String>(
-    save = { rows -> rows.flatMap { listOf(it.cost, it.multiplier) } },
-    restore = { flat -> flat.chunked(2) { MaterialRow(it[0], it[1]) }.toMutableStateList() },
+    save = { rows -> listOf(rows.size.toString()) + rows.flatMap { listOf(it.cost, it.multiplier) } },
+    restore = { saved ->
+        saved.drop(1).chunked(2) { MaterialRow(it[0], it[1]) }.take(saved[0].toInt()).toMutableStateList()
+    },
 )
 
 @Composable

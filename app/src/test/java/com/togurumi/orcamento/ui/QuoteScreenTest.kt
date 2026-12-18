@@ -4,6 +4,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.togurumi.orcamento.MainActivity
@@ -21,6 +22,16 @@ class QuoteScreenTest {
     @Test
     fun `an untouched form shows no quote`() {
         compose.onAllNodesWithText("Cálculo interno").assertCountEquals(0)
+    }
+
+    @Test
+    fun `removing every material row survives recreation`() {
+        compose.onNodeWithText("Remover").performClick()
+        compose.onAllNodesWithText("Custo (R$)").assertCountEquals(0)
+
+        compose.activityRule.scenario.recreate()
+
+        compose.onAllNodesWithText("Custo (R$)").assertCountEquals(0)
     }
 
     @Test
