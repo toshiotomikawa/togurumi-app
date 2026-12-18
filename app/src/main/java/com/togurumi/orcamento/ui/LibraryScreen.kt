@@ -19,7 +19,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -51,6 +54,7 @@ import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -74,12 +78,11 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.togurumi.orcamento.TogurumiApplication
-import com.togurumi.orcamento.library.Photos
 import com.togurumi.orcamento.library.Recipe
 import com.togurumi.orcamento.library.RecipeDao
+import com.togurumi.orcamento.library.RecipeStore
 import com.togurumi.orcamento.library.categoriesOf
 import com.togurumi.orcamento.library.filterRecipes
-import com.togurumi.orcamento.library.save
 import com.togurumi.orcamento.pattern.PatternParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -96,11 +99,22 @@ private fun rememberRecipeDao(): RecipeDao {
     return remember { app.database.recipes() }
 }
 
-/** The library: a list, one recipe open, or the form. Which one is shown survives rotation. */
+@Composable
+private fun rememberStore(): RecipeStore {
+    val app = LocalContext.current.applicationContext as TogurumiApplication
+    return remember { app.store }
+}
+
+/** The library: a list, one recipe open, or the form. Which one is shown, and the list's search, filters and scroll, survive opening a recipe and rotation. */
 @Composable
 fun LibraryScreen() {
     var openId by rememberSaveable { mutableStateOf<Long?>(null) }
     var editingId by rememberSaveable { mutableStateOf<Long?>(null) }
+    val filters = rememberSaveable(saver = ListFilters.saver) { ListFilters() }
+    val scroll = rememberLazyListState()
+    // Read here, so the list is already there to restore its scroll when a recipe is closed.
+    val dao = rememberRecipeDao()
+    val all by remember { dao.all() }.collectAsState(initial = null)
     BackHandler(enabled = openId != null || editingId != null) {
         if (editingId != null) editingId = null else openId = null
     }
@@ -113,19 +127,32 @@ fun LibraryScreen() {
             onCancel = { editingId = null },
         )
         open != null -> RecipeDetail(open, onBack = { openId = null }, onEdit = { editingId = open })
-        else -> RecipeList(onOpen = { openId = it }, onAdd = { editingId = NEW })
+        else -> RecipeList(all, filters, scroll, onOpen = { openId = it }, onAdd = { editingId = NEW })
+    }
+}
+
+/** What the list is narrowed to. Kept above the list so it is still there after a recipe is opened and closed. */
+private class ListFilters(query: String = "", category: String? = null, favoritesOnly: Boolean = false) {
+    var query by mutableStateOf(query)
+    var category by mutableStateOf(category)
+    var favoritesOnly by mutableStateOf(favoritesOnly)
+
+    companion object {
+        val saver: Saver<ListFilters, Any> = listSaver(
+            save = { listOf(it.query, it.category, it.favoritesOnly) },
+            restore = { ListFilters(it[0] as String, it[1] as String?, it[2] as Boolean) },
+        )
     }
 }
 
 @Composable
-private fun RecipeList(onOpen: (Long) -> Unit, onAdd: () -> Unit) {
+private fun RecipeList(all: List<Recipe>?, filters: ListFilters, scroll: LazyListState, onOpen: (Long) -> Unit, onAdd: () -> Unit) {
     val dao = rememberRecipeDao()
     val scope = rememberCoroutineScope()
-    val all by remember { dao.all() }.collectAsState(initial = null)
-    var query by rememberSaveable { mutableStateOf("") }
-    var category by rememberSaveable { mutableStateOf<String?>(null) }
-    var favoritesOnly by rememberSaveable { mutableStateOf(false) }
-    val recipes = all?.let { filterRecipes(it, query, category, favoritesOnly) }
+    val categories = categoriesOf(all.orEmpty())
+    // A category whose last recipe was deleted or renamed is no longer offered, so it no longer filters.
+    LaunchedEffect(all) { if (all != null && filters.category !in categories) filters.category = null }
+    val recipes = all?.let { filterRecipes(it, filters.query, filters.category, filters.favoritesOnly) }
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
@@ -134,19 +161,23 @@ private fun RecipeList(onOpen: (Long) -> Unit, onAdd: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 OutlinedTextField(
-                    value = query,
-                    onValueChange = { query = it },
+                    value = filters.query,
+                    onValueChange = { filters.query = it },
                     label = { Text("Buscar por nome ou designer") },
                     leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    FilterChip(selected = favoritesOnly, onClick = { favoritesOnly = !favoritesOnly }, label = { Text("Favoritas") })
-                    categoriesOf(all.orEmpty()).forEach { c ->
+                    FilterChip(
+                        selected = filters.favoritesOnly,
+                        onClick = { filters.favoritesOnly = !filters.favoritesOnly },
+                        label = { Text("Favoritas") },
+                    )
+                    categories.forEach { c ->
                         FilterChip(
-                            selected = category == c,
-                            onClick = { category = if (category == c) null else c },
+                            selected = filters.category == c,
+                            onClick = { filters.category = if (filters.category == c) null else c },
                             label = { Text(c) },
                         )
                     }
@@ -159,7 +190,8 @@ private fun RecipeList(onOpen: (Long) -> Unit, onAdd: () -> Unit) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(24.dp),
                 )
-                else -> LazyColumn(Modifier.fillMaxSize()) {
+                // The end of the list leaves room for the add button, so the last row's heart can be reached.
+                else -> LazyColumn(Modifier.fillMaxSize(), state = scroll, contentPadding = PaddingValues(bottom = FAB_CLEARANCE)) {
                     items(recipes, key = { it.id }) { recipe ->
                         ListItem(
                             headlineContent = { Text(recipe.name) },
@@ -174,16 +206,21 @@ private fun RecipeList(onOpen: (Long) -> Unit, onAdd: () -> Unit) {
                 }
             }
         }
-        Tooltip("Nova receita", Modifier.align(Alignment.BottomEnd).padding(24.dp)) {
-            FloatingActionButton(onClick = onAdd) { Icon(Icons.Filled.Add, contentDescription = "Nova receita") }
+        Box(Modifier.align(Alignment.BottomEnd).padding(24.dp)) {
+            Tooltip("Nova receita") {
+                FloatingActionButton(onClick = onAdd) { Icon(Icons.Filled.Add, contentDescription = "Nova receita") }
+            }
         }
     }
 }
 
+/** The add button (56) with its margin (24) and a gap (24) above it. */
+private val FAB_CLEARANCE = 104.dp
+
 @Composable
 private fun RecipeDetail(id: Long, onBack: () -> Unit, onEdit: () -> Unit) {
     val dao = rememberRecipeDao()
-    val context = LocalContext.current
+    val store = rememberStore()
     val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
     val recipe by remember(id) { dao.byId(id) }.collectAsState(initial = null)
@@ -199,7 +236,7 @@ private fun RecipeDetail(id: Long, onBack: () -> Unit, onEdit: () -> Unit) {
             IconAction(Icons.AutoMirrored.Filled.ArrowBack, "Voltar", onBack)
             Spacer(Modifier.weight(1f))
             IconAction(Icons.Filled.Edit, "Editar receita", onEdit)
-            IconAction(Icons.Filled.Delete, "Apagar receita") { confirmDelete = true }
+            IconAction(Icons.Filled.Delete, "Apagar receita", onClick = { confirmDelete = true })
         }
         // The reading order of the maker's standard format.
         if (r.photo != null) RecipePhoto(r.photo, Modifier.fillMaxWidth().height(240.dp), 480.dp)
@@ -223,7 +260,7 @@ private fun RecipeDetail(id: Long, onBack: () -> Unit, onEdit: () -> Unit) {
         pattern?.let {
             Text("Partes e carreiras", style = MaterialTheme.typography.titleMedium)
             Summary(it)
-            it.parts.forEach { part -> Part(part) }
+            it.parts.forEach { part -> Part(part, reading = true) }
         }
         Section("Montagem", r.assembly)
         Section("Observações", r.notes)
@@ -238,8 +275,7 @@ private fun RecipeDetail(id: Long, onBack: () -> Unit, onEdit: () -> Unit) {
                 TextButton(onClick = {
                     confirmDelete = false
                     scope.launch {
-                        dao.delete(r)
-                        Photos.delete(context, r.photo)
+                        store.delete(r)
                         onBack()
                     }
                 }) { Text("Apagar") }
@@ -260,16 +296,16 @@ private fun Section(title: String, body: String) {
 private val recipeSaver: Saver<Recipe, Any> = listSaver<Recipe, Any?>(
     save = {
         listOf(
-            it.id, it.name, it.designer, it.link, it.category, it.favorite, it.materials,
+            it.id, it.uid, it.name, it.designer, it.link, it.category, it.favorite, it.materials,
             it.finalSize, it.abbreviations, it.pattern, it.assembly, it.notes, it.photo,
         )
     },
     restore = {
         Recipe(
-            id = it[0] as Long, name = it[1] as String, designer = it[2] as String, link = it[3] as String,
-            category = it[4] as String, favorite = it[5] as Boolean, materials = it[6] as String,
-            finalSize = it[7] as String, abbreviations = it[8] as String, pattern = it[9] as String,
-            assembly = it[10] as String, notes = it[11] as String, photo = it[12] as String?,
+            id = it[0] as Long, uid = it[1] as String, name = it[2] as String, designer = it[3] as String,
+            link = it[4] as String, category = it[5] as String, favorite = it[6] as Boolean, materials = it[7] as String,
+            finalSize = it[8] as String, abbreviations = it[9] as String, pattern = it[10] as String,
+            assembly = it[11] as String, notes = it[12] as String, photo = it[13] as String?,
         )
     },
 )
@@ -277,83 +313,106 @@ private val recipeSaver: Saver<Recipe, Any> = listSaver<Recipe, Any?>(
 @Composable
 private fun RecipeForm(id: Long, onSaved: (Long) -> Unit, onCancel: () -> Unit) {
     val dao = rememberRecipeDao()
+    val store = rememberStore()
     val loaded by produceState<Recipe?>(null, id) { value = if (id == NEW) Recipe() else dao.byId(id).first() }
-    loaded?.let { RecipeFields(it, dao, onSaved, onCancel) }
+    loaded?.let { RecipeFields(it, store, onSaved, onCancel) }
 }
 
 @Composable
-private fun RecipeFields(original: Recipe, dao: RecipeDao, onSaved: (Long) -> Unit, onCancel: () -> Unit) {
-    val context = LocalContext.current
+private fun RecipeFields(original: Recipe, store: RecipeStore, onSaved: (Long) -> Unit, onCancel: () -> Unit) {
     val scope = rememberCoroutineScope()
     var draft by rememberSaveable(stateSaver = recipeSaver) { mutableStateOf(original) }
+    // While a save runs nothing else may change the draft or its photo; the flag is read and set in the same tap.
+    var saving by remember { mutableStateOf(false) }
+    var problem by remember { mutableStateOf<String?>(null) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) {
+        if (uri != null && !saving) {
             scope.launch {
-                val copied = Photos.copy(context, uri) ?: return@launch
-                // A photo picked earlier in this form and replaced now is not kept.
-                if (draft.photo != original.photo) Photos.delete(context, draft.photo)
-                draft = draft.copy(photo = copied)
+                val picked = store.stage(uri)
+                if (picked == null) {
+                    problem = "Não deu para abrir essa imagem. A foto anterior foi mantida."
+                    return@launch
+                }
+                if (saving) return@launch store.release(picked)
+                val replaced = draft.photo
+                draft = draft.copy(photo = picked)
+                problem = null
+                if (replaced != original.photo) store.release(replaced)
             }
         }
     }
-    val cancel = {
-        if (draft.photo != original.photo) Photos.delete(context, draft.photo)
-        onCancel()
+    val cancel: () -> Unit = {
+        if (!saving) {
+            val dropped = draft.photo
+            if (dropped != original.photo) scope.launch { store.release(dropped) }
+            onCancel()
+        }
+    }
+    val save: () -> Unit = save@{
+        if (saving || draft.name.isBlank()) return@save
+        saving = true
+        val snapshot = draft
+        scope.launch {
+            runCatching { store.save(snapshot, original) }
+                .onSuccess(onSaved)
+                .onFailure {
+                    saving = false
+                    problem = "Não foi possível salvar. Os dados continuam aqui; tente de novo."
+                }
+        }
     }
     BackHandler(onBack = cancel)
 
     // Salvar stays in reach while the long form scrolls under it.
     Column(Modifier.fillMaxWidth().imePadding()) {
         Row(Modifier.padding(start = 24.dp, end = 24.dp, top = 24.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconAction(Icons.AutoMirrored.Filled.ArrowBack, "Cancelar", cancel)
+            IconAction(Icons.AutoMirrored.Filled.ArrowBack, "Cancelar", enabled = !saving, onClick = cancel)
             Spacer(Modifier.weight(1f))
-            Button(
-                enabled = draft.name.isNotBlank(),
-                onClick = {
-                    scope.launch {
-                        val saved = dao.save(draft)
-                        if (original.photo != draft.photo) Photos.delete(context, original.photo)
-                        onSaved(saved)
-                    }
-                },
-            ) { Text("Salvar") }
+            Button(enabled = draft.name.isNotBlank() && !saving, onClick = save) { Text("Salvar") }
         }
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 RecipePhoto(draft.photo, Modifier.size(96.dp), 96.dp)
-                OutlinedButton(onClick = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
+                OutlinedButton(
+                    enabled = !saving,
+                    onClick = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                ) {
                     Text(if (draft.photo == null) "Escolher foto" else "Trocar foto")
                 }
                 if (draft.photo != null) {
-                    TextButton(onClick = {
-                        if (draft.photo != original.photo) Photos.delete(context, draft.photo)
+                    TextButton(enabled = !saving, onClick = {
+                        val removed = draft.photo
                         draft = draft.copy(photo = null)
+                        if (removed != original.photo) scope.launch { store.release(removed) }
                     }) { Text("Remover foto") }
                 }
             }
-            Field("Nome da peça", draft.name) { draft = draft.copy(name = it) }
-            Field("Designer (nome ou @)", draft.designer) { draft = draft.copy(designer = it) }
-            Field("Link do post original", draft.link) { draft = draft.copy(link = it) }
-            Field("Categoria", draft.category) { draft = draft.copy(category = it) }
-            Field("Materiais", draft.materials, multiline = true) { draft = draft.copy(materials = it) }
-            Field("Tamanho final", draft.finalSize) { draft = draft.copy(finalSize = it) }
-            Field("Abreviações", draft.abbreviations, multiline = true) { draft = draft.copy(abbreviations = it) }
-            Field("Partes e carreiras (cole a receita)", draft.pattern, multiline = true) { draft = draft.copy(pattern = it) }
-            Field("Montagem", draft.assembly, multiline = true) { draft = draft.copy(assembly = it) }
-            Field("Observações", draft.notes, multiline = true) { draft = draft.copy(notes = it) }
+            val edit = !saving
+            Field("Nome da peça", draft.name, edit) { draft = draft.copy(name = it) }
+            Field("Designer (nome ou @)", draft.designer, edit) { draft = draft.copy(designer = it) }
+            Field("Link do post original", draft.link, edit) { draft = draft.copy(link = it) }
+            Field("Categoria", draft.category, edit) { draft = draft.copy(category = it) }
+            Field("Materiais", draft.materials, edit, multiline = true) { draft = draft.copy(materials = it) }
+            Field("Tamanho final", draft.finalSize, edit) { draft = draft.copy(finalSize = it) }
+            Field("Abreviações", draft.abbreviations, edit, multiline = true) { draft = draft.copy(abbreviations = it) }
+            Field("Partes e carreiras (cole a receita)", draft.pattern, edit, multiline = true) { draft = draft.copy(pattern = it) }
+            Field("Montagem", draft.assembly, edit, multiline = true) { draft = draft.copy(assembly = it) }
+            Field("Observações", draft.notes, edit, multiline = true) { draft = draft.copy(notes = it) }
         }
     }
 }
 
 @Composable
-private fun Field(label: String, value: String, multiline: Boolean = false, onChange: (String) -> Unit) {
+private fun Field(label: String, value: String, enabled: Boolean, multiline: Boolean = false, onChange: (String) -> Unit) {
     OutlinedTextField(
         value = value,
         onValueChange = onChange,
         label = { Text(label) },
+        enabled = enabled,
         singleLine = !multiline,
         minLines = if (multiline) 3 else 1,
         modifier = Modifier.fillMaxWidth(),
@@ -371,18 +430,17 @@ private fun FavoriteAction(favorite: Boolean, onToggle: () -> Unit) {
 
 /** An icon button with its name for screen readers and as a tooltip. */
 @Composable
-internal fun IconAction(icon: ImageVector, label: String, onClick: () -> Unit) {
-    Tooltip(label) { IconButton(onClick = onClick) { Icon(icon, contentDescription = label) } }
+internal fun IconAction(icon: ImageVector, label: String, onClick: () -> Unit, enabled: Boolean = true) {
+    Tooltip(label) { IconButton(onClick = onClick, enabled = enabled) { Icon(icon, contentDescription = label) } }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Tooltip(label: String, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+private fun Tooltip(label: String, content: @Composable () -> Unit) {
     TooltipBox(
         positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
         tooltip = { PlainTooltip { Text(label) } },
         state = rememberTooltipState(),
-        modifier = modifier,
         content = content,
     )
 }
@@ -390,10 +448,10 @@ private fun Tooltip(label: String, modifier: Modifier = Modifier, content: @Comp
 /** The piece's photo, decoded at about [target] wide, or a placeholder when there is none. */
 @Composable
 private fun RecipePhoto(name: String?, modifier: Modifier, target: Dp) {
-    val context = LocalContext.current
+    val store = rememberStore()
     val targetPx = with(androidx.compose.ui.platform.LocalDensity.current) { target.roundToPx() }
     val bitmap by produceState<ImageBitmap?>(null, name) {
-        value = name?.let { withContext(Dispatchers.IO) { decodeSampled(Photos.file(context, it), targetPx) } }
+        value = name?.let { withContext(Dispatchers.IO) { decodeSampled(store.photoFile(it), targetPx) } }
     }
     val shape = RoundedCornerShape(12.dp)
     val image = bitmap

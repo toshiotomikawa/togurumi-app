@@ -1,29 +1,29 @@
 package com.togurumi.orcamento.library
 
 import android.content.Context
-import android.net.Uri
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Delete
 import androidx.room.Entity
+import androidx.room.Index
+import androidx.room.Insert
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
-import androidx.room.Upsert
-import kotlinx.coroutines.Dispatchers
+import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.withContext
-import java.io.File
 import java.text.Collator
 import java.text.Normalizer
 import java.util.Locale
 import java.util.UUID
 
 /** One piece of the catalogue, filled in by hand. [pattern] is the parts and rounds as pasted text, read by the pattern parser. */
-@Entity(tableName = "recipe")
+@Entity(tableName = "recipe", indices = [Index(value = ["uid"], unique = true)])
 data class Recipe(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    /** Given when the form opens, so saving the same draft twice updates one row instead of making two. */
+    val uid: String = UUID.randomUUID().toString(),
     val name: String = "",
     val designer: String = "",
     val link: String = "",
@@ -47,8 +47,20 @@ interface RecipeDao {
     @Query("SELECT * FROM recipe WHERE id = :id")
     fun byId(id: Long): Flow<Recipe?>
 
-    @Upsert
-    suspend fun upsert(recipe: Recipe): Long
+    @Query("SELECT id FROM recipe WHERE uid = :uid")
+    suspend fun idOf(uid: String): Long?
+
+    @Insert
+    suspend fun insert(recipe: Recipe): Long
+
+    @Update
+    suspend fun update(recipe: Recipe)
+
+    @Query("SELECT COUNT(*) FROM recipe WHERE photo = :name")
+    suspend fun photoUses(name: String): Int
+
+    @Query("SELECT photo FROM recipe WHERE photo IS NOT NULL")
+    suspend fun photos(): List<String>
 
     @Query("UPDATE recipe SET favorite = :favorite WHERE id = :id")
     suspend fun setFavorite(id: Long, favorite: Boolean)
@@ -56,9 +68,6 @@ interface RecipeDao {
     @Delete
     suspend fun delete(recipe: Recipe)
 }
-
-/** Saves [recipe] and returns its id, new or kept. */
-suspend fun RecipeDao.save(recipe: Recipe): Long = upsert(recipe).let { if (recipe.id == 0L) it else recipe.id }
 
 @Database(entities = [Recipe::class], version = 1, exportSchema = false)
 abstract class RecipeDatabase : RoomDatabase() {
@@ -89,25 +98,3 @@ fun filterRecipes(all: List<Recipe>, query: String, category: String?, favorites
 /** The categories in use, in alphabetical order. */
 fun categoriesOf(all: List<Recipe>): List<String> =
     all.map { it.category.trim() }.filter { it.isNotEmpty() }.distinct().sortedWith(portuguese)
-
-/** Photos copied from the gallery into the app's own storage, so they stay when the original is moved or deleted. */
-object Photos {
-    private fun dir(context: Context) = File(context.filesDir, "photos").apply { mkdirs() }
-
-    fun file(context: Context, name: String) = File(dir(context), name)
-
-    /** Copies the picked image and returns its new file name, or null when it could not be read. */
-    suspend fun copy(context: Context, uri: Uri): String? = withContext(Dispatchers.IO) {
-        val name = UUID.randomUUID().toString()
-        val target = file(context, name)
-        runCatching {
-            val input = context.contentResolver.openInputStream(uri) ?: return@runCatching null
-            input.use { source -> target.outputStream().use { source.copyTo(it) } }
-            name
-        }.getOrNull().also { if (it == null) target.delete() }
-    }
-
-    fun delete(context: Context, name: String?) {
-        if (name != null) file(context, name).delete()
-    }
-}

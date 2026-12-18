@@ -128,11 +128,11 @@ Roboto through the Material 3 type scale. Values are in dp/sp, written here as p
 - Phones first, one column. Every screen scrolls vertically, with 24 px insets and 12 px between items. Cards use 24 px insets; round cards use 12 px.
 - Navigation is a Material 3 NavigationBar with three destinations, Orçamento, Receita and Biblioteca, each with an icon and a label. The bar names the screen, so screens carry no repeated headline.
 - Each destination keeps its own state (typed values, pasted pattern, open recipe, half-filled form) while another is shown and across rotation.
-- The pattern screen reads top to bottom: the paste field, then a summary card (whole-piece total and what to check), then each part's round cards, unread lines and part total.
+- The pattern screen reads top to bottom: the paste field, then a summary card (whole-piece total and what to check), then each part with its round cards and unread lines in the order they were pasted, and the part total.
 - Biblioteca has three levels inside one destination, with system back going up a level:
-  - The list: a search field, a scrolling row of filter chips (Favoritas, then each category), then list items with a 56 px photo, the name, the category and a favourite toggle, in Portuguese alphabetical order. A floating action button at the bottom end adds a recipe.
-  - The open recipe, in the maker's reading order: photo, name, designer, link to the original post, category with the favourite toggle, materials, final size, abbreviations, parts and rounds (the same cards as the pattern screen), assembly, notes. Back, edit and delete are icon buttons at the top; delete asks first in a dialog.
-  - The form: the same fields in the same order, a photo picked from the gallery and copied into the app, and Salvar pinned at the top while the fields scroll under it, enabled once the piece has a name.
+  - The list: a search field, a scrolling row of filter chips (Favoritas, then each category), then list items with a 56 px photo, the name, the category and a favourite toggle, in Portuguese alphabetical order. A floating action button at the bottom end adds a recipe; the list ends with 104 px of space (button, margin and a 24 px gap) so the last row clears it. Search, filters and scroll stay as they were after a recipe is opened and closed.
+  - The open recipe, in the maker's reading order: photo, name, designer, link to the original post, category with the favourite toggle, materials, final size, abbreviations, parts and rounds (the same cards as the pattern screen, each showing its own instruction, with unread lines in place), assembly, notes. Back, edit and delete are icon buttons at the top; delete asks first in a dialog.
+  - The form: the same fields in the same order, a photo picked from the gallery and copied into the app, and Salvar pinned at the top while the fields scroll under it, enabled once the piece has a name. While a save runs, every field and action in the form is disabled.
 - Every icon button has a label for screen readers and the same label as a tooltip.
 - The keyboard pushes content up (IME padding) so the active field stays visible.
 

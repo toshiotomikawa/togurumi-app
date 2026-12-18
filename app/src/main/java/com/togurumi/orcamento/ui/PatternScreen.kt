@@ -31,6 +31,7 @@ import com.togurumi.orcamento.pattern.PatternPart
 import com.togurumi.orcamento.pattern.PatternRound
 import com.togurumi.orcamento.pattern.StitchCounts
 import com.togurumi.orcamento.pattern.StitchType
+import com.togurumi.orcamento.pattern.UnreadLine
 
 /** What a flagged round says to screen readers, since its colour does not reach them. */
 internal const val NEEDS_REVIEW = "Conferir"
@@ -98,17 +99,24 @@ internal fun Summary(pattern: ParsedPattern) {
     }
 }
 
+/**
+ * One part with its rounds and unread lines in the order they were pasted.
+ * [reading] shows every round's own instruction, for following the recipe; otherwise only flagged rounds show it.
+ */
 @Composable
-internal fun Part(part: PatternPart) {
+internal fun Part(part: PatternPart, reading: Boolean = false) {
     val name = part.name ?: "Sem nome de parte"
     Text(if (part.repeat > 1) "$name ×${part.repeat}" else name, style = MaterialTheme.typography.titleMedium)
-    part.rounds.forEach { Round(it) }
-    part.unreadLines.forEach { line ->
-        Text(
-            "Linha ${line.lineNumber} não lida: ${line.text}",
-            color = MaterialTheme.colorScheme.error,
-            fontWeight = FontWeight.Bold,
-        )
+    val lines = (part.rounds.map { it.lineNumber to it } + part.unreadLines.map { it.lineNumber to it }).sortedBy { it.first }
+    lines.forEach { (_, line) ->
+        when (line) {
+            is PatternRound -> Round(line, reading)
+            is UnreadLine -> Text(
+                "Linha ${line.lineNumber} não lida: ${line.text}",
+                color = MaterialTheme.colorScheme.error,
+                fontWeight = FontWeight.Bold,
+            )
+        }
     }
     Text(
         "Total da parte: ${describe(part.workedTotal)}",
@@ -117,7 +125,7 @@ internal fun Part(part: PatternPart) {
 }
 
 @Composable
-private fun Round(round: PatternRound) {
+private fun Round(round: PatternRound, reading: Boolean) {
     val flagged = round.needsReview
     val label = if (round.roundCount > 1) "Voltas ${round.first} a ${round.last}" else "Volta ${round.first}"
     Card(
@@ -138,6 +146,7 @@ private fun Round(round: PatternRound) {
                 Text(label, fontWeight = if (flagged) FontWeight.Bold else FontWeight.Normal)
                 Text(round.statedTotal?.let { "total da receita: $it" } ?: "sem total na receita")
             }
+            if (reading) Text(round.text, style = MaterialTheme.typography.bodyLarge)
             // A range whose rounds differ is shown as its sum, and its first round named as such.
             val differ = round.flags.any { it.kind == FlagKind.ROUNDS_DIFFER }
             val scope = when {
@@ -153,7 +162,7 @@ private fun Round(round: PatternRound) {
             )
             if (shaping.isNotEmpty()) Text(scope + shaping.joinToString(" · "))
             if (flagged) {
-                Text("Linha ${round.lineNumber}: ${round.text}", style = MaterialTheme.typography.bodySmall)
+                if (!reading) Text("Linha ${round.lineNumber}: ${round.text}", style = MaterialTheme.typography.bodySmall)
                 round.flags.forEach { Text(it.detail, fontWeight = FontWeight.Bold) }
             }
         }

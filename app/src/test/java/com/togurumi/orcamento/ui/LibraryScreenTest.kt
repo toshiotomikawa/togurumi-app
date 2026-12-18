@@ -1,5 +1,16 @@
 package com.togurumi.orcamento.ui
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.isSelected
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -14,7 +25,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.togurumi.orcamento.MainActivity
 import com.togurumi.orcamento.TogurumiApplication
 import com.togurumi.orcamento.library.Recipe
-import com.togurumi.orcamento.library.save
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -31,8 +41,9 @@ class LibraryScreenTest {
     val compose = createAndroidComposeRule<MainActivity>()
 
     private val dao get() = (compose.activity.application as TogurumiApplication).database.recipes()
+    private val store get() = (compose.activity.application as TogurumiApplication).store
 
-    private fun seed(vararg recipes: Recipe) = runBlocking { recipes.forEach { dao.save(it) } }
+    private fun seed(vararg recipes: Recipe) = runBlocking { recipes.forEach { store.save(it, it) } }
 
     /** Room answers on its own threads, so the screen is waited for rather than assumed. */
     private fun waitFor(text: String) =
@@ -45,13 +56,13 @@ class LibraryScreenTest {
 
     private val full = Recipe(
         name = "Coelho Bento",
-        designer = "@ana.croche",
+        designer = "@designer.a",
         link = "https://example.com/coelho",
         category = "Animais",
         materials = "Fio algodão 4/4, agulha 2,5 mm",
         finalSize = "18 cm",
         abbreviations = "pb: ponto baixo",
-        pattern = "Head\nR1: 6 sc in MR (6)\nR2: inc around (12)",
+        pattern = "Head\nR1: 6 sc in MR (6)\nStuff firmly, then close.\nR2: inc around (12)",
         assembly = "Costurar as orelhas na volta 20",
         notes = "Usar olhos de 9 mm",
     )
@@ -76,7 +87,7 @@ class LibraryScreenTest {
 
     @Test
     fun `search finds by name or designer, ignoring accents`() {
-        seed(Recipe(name = "Coração", category = "Decoração"), Recipe(name = "Zebra", designer = "@ana.croche"))
+        seed(Recipe(name = "Coração", category = "Decoração"), Recipe(name = "Zebra", designer = "@designer.a"))
         openLibrary()
         waitFor("Zebra")
 
@@ -85,7 +96,7 @@ class LibraryScreenTest {
         compose.onNodeWithText("Coração").assertExists()
 
         compose.onNodeWithText("coracao").performTextClearance()
-        compose.onNodeWithText("Buscar por nome ou designer").performTextInput("ana")
+        compose.onNodeWithText("Buscar por nome ou designer").performTextInput("designer.a")
         waitFor("Zebra")
         compose.onAllNodesWithText("Coração").assertCountEquals(0)
     }
@@ -125,7 +136,7 @@ class LibraryScreenTest {
         waitFor("Montagem")
 
         val order = listOf(
-            "Coelho Bento", "Designer: @ana.croche", "Post original", "Animais", "Materiais", "Tamanho final",
+            "Coelho Bento", "Designer: @designer.a", "Post original", "Animais", "Materiais", "Tamanho final",
             "Abreviações", "Partes e carreiras", "Head", "Volta 2", "Montagem", "Observações",
         )
         val tops = order.map { compose.onNodeWithText(it).fetchSemanticsNode().positionInRoot.y }
@@ -195,5 +206,71 @@ class LibraryScreenTest {
         waitFor("Polvo")
         compose.onNodeWithText("Tentáculos por último").assertExists()
         compose.onNodeWithText("Salvar").assertExists()
+    }
+
+    @Test
+    fun `Salvar pressed twice before the save returns makes one recipe`() {
+        openLibrary()
+        waitFor("Nenhuma receita ainda")
+        compose.onNodeWithContentDescription("Nova receita").performClick()
+        compose.onNodeWithText("Nome da peça").performTextInput("Urso Mel")
+        val salvar = compose.onNodeWithText("Salvar").fetchSemanticsNode()
+        val click = salvar.config[SemanticsActions.OnClick].action!!
+        compose.runOnUiThread { click(); click() }
+
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Salvar").fetchSemanticsNodes().isEmpty() }
+        Thread.sleep(500)
+        assertEquals(1, runBlocking { dao.all().first().size })
+    }
+
+    @Test
+    fun `an open recipe shows every saved line once, in place`() {
+        seed(full)
+        openLibrary()
+        waitFor("Coelho Bento")
+        compose.onNodeWithText("Coelho Bento").performClick()
+        waitFor("Montagem")
+
+        val lines = listOf("R1: 6 sc in MR (6)", "Stuff firmly, then close.", "R2: inc around (12)")
+        lines.forEach { compose.onAllNodesWithText(it, substring = true).assertCountEquals(1) }
+        val tops = lines.map { compose.onNodeWithText(it, substring = true).fetchSemanticsNode().positionInRoot.y }
+        assertEquals(lines.toString(), tops.sorted(), tops)
+    }
+
+    @Test
+    fun `touch on the search field and on the last heart reaches them, not the add button`() {
+        seed(*Array(10) { Recipe(name = "Peça ${'A' + it}") })
+        openLibrary()
+        waitFor("Peça A")
+
+        compose.onNodeWithText("Buscar por nome ou designer").performTouchInput { click(Offset(28.dp.toPx(), centerY)) }
+        compose.waitForIdle()
+        compose.onAllNodesWithText("Salvar").assertCountEquals(0)
+
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(9)
+        waitFor("Peça J")
+        compose.onAllNodes(hasContentDescription("Marcar como favorita")).onLast().performTouchInput { click() }
+        compose.waitUntil(5_000) { runBlocking { dao.all().first().any { it.favorite } } }
+        assertEquals(listOf("Peça J"), runBlocking { dao.all().first().filter { it.favorite }.map { it.name } })
+    }
+
+    @Test
+    fun `search, filters and scroll are kept after opening a recipe`() {
+        seed(*Array(10) { Recipe(name = "Coelho ${'A' + it}", category = "Animais") }, Recipe(name = "Estrela", category = "Decoração"))
+        openLibrary()
+        waitFor("Coelho A")
+
+        compose.onNodeWithText("Buscar por nome ou designer").performTextInput("coelho")
+        compose.onAllNodesWithText("Animais")[0].performClick()
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(9)
+        waitFor("Coelho J")
+        compose.onNodeWithText("Coelho J").performClick()
+        waitGone("Buscar por nome ou designer")
+        compose.onNodeWithContentDescription("Voltar").performClick()
+
+        waitFor("coelho")
+        compose.onNodeWithText("Coelho J").assertIsDisplayed()
+        compose.onAllNodesWithText("Estrela").assertCountEquals(0)
+        compose.onAllNodes(hasText("Animais") and isSelected()).assertCountEquals(1)
     }
 }
