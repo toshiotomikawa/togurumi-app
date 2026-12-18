@@ -10,23 +10,24 @@ enum class StitchType {
     CHAIN,
 }
 
-/** Worked stitches by type. A type that was never worked reads as zero. */
-class StitchCounts private constructor(private val counts: IntArray) {
+/** Worked stitches by type. A type that was never worked reads as zero. Sums are checked: they never wrap around. */
+class StitchCounts private constructor(private val counts: LongArray) {
 
-    operator fun get(type: StitchType): Int = counts[type.ordinal]
+    operator fun get(type: StitchType): Long = counts[type.ordinal]
 
     /** All worked stitches, every type together. */
-    val total: Int get() = counts.sum()
+    val total: Long get() = counts.fold(0L) { sum, n -> Math.addExact(sum, n) }
 
-    fun isEmpty(): Boolean = total == 0
+    fun isEmpty(): Boolean = counts.all { it == 0L }
 
     operator fun plus(other: StitchCounts): StitchCounts =
-        StitchCounts(IntArray(counts.size) { counts[it] + other.counts[it] })
+        StitchCounts(LongArray(counts.size) { Math.addExact(counts[it], other.counts[it]) })
 
-    operator fun times(factor: Int): StitchCounts = StitchCounts(IntArray(counts.size) { counts[it] * factor })
+    operator fun times(factor: Int): StitchCounts =
+        StitchCounts(LongArray(counts.size) { Math.multiplyExact(counts[it], factor.toLong()) })
 
     /** Only the types that were worked, in the order of [StitchType]. */
-    fun asMap(): Map<StitchType, Int> = StitchType.entries.filter { this[it] != 0 }.associateWith { this[it] }
+    fun asMap(): Map<StitchType, Long> = StitchType.entries.filter { this[it] != 0L }.associateWith { this[it] }
 
     override fun equals(other: Any?): Boolean = other is StitchCounts && counts.contentEquals(other.counts)
 
@@ -35,14 +36,14 @@ class StitchCounts private constructor(private val counts: IntArray) {
     override fun toString(): String = asMap().toString()
 
     companion object {
-        val EMPTY = StitchCounts(IntArray(StitchType.entries.size))
+        val EMPTY = StitchCounts(LongArray(StitchType.entries.size))
 
         fun of(vararg pairs: Pair<StitchType, Int>): StitchCounts {
-            val counts = IntArray(StitchType.entries.size)
+            val counts = LongArray(StitchType.entries.size)
             for ((type, n) in pairs) counts[type.ordinal] += n
             return StitchCounts(counts)
         }
 
-        internal fun of(counts: IntArray): StitchCounts = StitchCounts(counts.copyOf())
+        internal fun of(counts: IntArray): StitchCounts = StitchCounts(LongArray(counts.size) { counts[it].toLong() })
     }
 }

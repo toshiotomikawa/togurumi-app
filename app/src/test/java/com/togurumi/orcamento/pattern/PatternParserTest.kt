@@ -380,4 +380,100 @@ class PatternParserTest {
         // Head: 6, then 18 (stated 20, flagged), then 2 rounds of 20 from the stated total; arms: (5 + 25) x2
         assertEquals(sc(6 + 18 + 40 + 60), parsed.totals)
     }
+
+    // Audit of 49e2d62: each of these read a wrong total without a flag, or threw.
+
+    @Test
+    fun `P1 adjacent increases each count`() {
+        val r = last("R1: inc inc inc")
+        assertEquals(sc(6), r.worked)
+        assertEquals(3, r.increases)
+        assertClean(r)
+    }
+
+    @Test
+    fun `P1 adjacent sc2tog each count`() {
+        val r = last("R1: 6 sc\nR2: sc2tog sc2tog sc2tog")
+        assertEquals(sc(3), r.worked)
+        assertEquals(3, r.decreases)
+        assertEquals(3, r.producedTotal)
+        assertClean(r)
+    }
+
+    @Test
+    fun `P1 adjacent stitches that are not one stitch and its modifier are flagged`() {
+        val r = last("R1: 6 sc\nR2: sc inc inc")
+        assertTrue(FlagKind.UNREADABLE_INSTRUCTION in kinds(r))
+    }
+
+    @Test
+    fun `P2 an upper case instruction inside a repeated part keeps the repeat`() {
+        val parsed = PatternParser.parse("Arm x2\nR1: 6 sc\nCHANGE COLOR\nR2: 6 sc")
+        assertEquals(sc(24), parsed.totals)
+        assertEquals(listOf(UnreadLine(3, "CHANGE COLOR")), parsed.unreadLines)
+        assertEquals(2, parsed.roundsToReview.single().first)
+        assertEquals(listOf(FlagKind.UNCERTAIN_PART), kinds(parsed.roundsToReview.single()))
+    }
+
+    @Test
+    fun `P3 a number with em volta is flagged`() {
+        val r = last("R1: 6 pb\nR2: 6 pb em volta")
+        assertTrue(FlagKind.UNREADABLE_INSTRUCTION in kinds(r))
+    }
+
+    @Test
+    fun `P3 a number with dec around is flagged`() {
+        val r = last("R1: 6 sc\nR2: 6 dec around")
+        assertTrue(FlagKind.UNREADABLE_INSTRUCTION in kinds(r))
+    }
+
+    @Test
+    fun `P3 a multiplier after a comma list with no stated total is flagged`() {
+        val r = last("R1: 6 sc\nR2: sc, inc x6")
+        assertTrue(r.needsReview)
+    }
+
+    @Test
+    fun `P4 a huge stated total is flagged, not thrown`() {
+        val r = last("R1: 6 sc (9999999999)")
+        assertTrue(r.needsReview)
+    }
+
+    @Test
+    fun `P4 a huge quantity is flagged, never negative`() {
+        val r = last("R1: 50000 sc x50000")
+        assertTrue(r.needsReview)
+        assertTrue(r.worked.total >= 0)
+    }
+
+    @Test
+    fun `P4 nested repeats too large to count are flagged`() {
+        val r = last("R1: ((sc) x9999) x9999")
+        assertTrue(r.needsReview)
+    }
+
+    @Test
+    fun `P4 a range of rounds too long to count is flagged`() {
+        val r = last("R1: 6 sc\nR2-99999: sc around")
+        assertTrue(r.needsReview)
+    }
+
+    @Test
+    fun `P5 a pattern in UK terms is set aside for review`() {
+        val parsed = PatternParser.parse("UK TERMS\nR1: 6 dc (6)")
+        assertEquals(listOf(FlagKind.UK_TERMS), kinds(parsed.roundsToReview.single()))
+        assertEquals(listOf(UnreadLine(1, "UK TERMS")), parsed.unreadLines)
+    }
+
+    @Test
+    fun `P6 a group around with no stitches left is flagged`() {
+        val r = last("R1: 6 sc\nR2: 8 sc, (sc, inc) around")
+        assertTrue(FlagKind.UNREADABLE_INSTRUCTION in kinds(r))
+    }
+
+    @Test
+    fun `P6 brackets of different types are flagged`() {
+        val r = last("R1: 6 sc\nR2: (sc, inc] x3")
+        assertTrue(FlagKind.UNREADABLE_INSTRUCTION in kinds(r))
+    }
 }

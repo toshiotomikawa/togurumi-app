@@ -82,6 +82,12 @@ enum class FlagKind {
 
     /** A round number with no stitches. */
     NO_STITCHES,
+
+    /** An upper case line inside a part made more than once may have started a new part; the round was kept in the first. */
+    UNCERTAIN_PART,
+
+    /** The pattern says it is written in UK terms, and the stitches were read in US terms. */
+    UK_TERMS,
 }
 
 /** Why a round needs the maker's review. [detail] is written for the maker, in Portuguese. */

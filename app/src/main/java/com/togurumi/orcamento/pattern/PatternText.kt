@@ -47,7 +47,8 @@ internal object Vocabulary {
     private const val ST = """(?:sts?|stitch(?:es)?|pontos?|pts?|sc|pb|ch|corr)"""
 
     /**
-     * Places in the fabric, rewritten to markers: @MR, @ONE, @NEXT_N, @AROUND, @JOIN.
+     * Places in the fabric, rewritten to markers: @MR, @ONE, @NEXT_N, @AROUND, @EACH, @JOIN.
+     * @EACH says the number is per stitch ("2 sc in each st"); with @AROUND a number is ambiguous.
      * The markers are upper case so that no later rule matches them again. Order matters.
      */
     private val places: List<Pair<Regex, String>> = listOf(
@@ -65,18 +66,18 @@ internal object Vocabulary {
         """\b(?:in|into)\s+(?:the\s+)?same\b""" to " @ONE ",
         """\b(?:no|na|em|num|numa)\s+(?:mesm[oa]|proxim[oa]|um|uma|1|ultim[oa]|primeir[oa])\s+(?:so\s+)?$ST\b""" to " @ONE ",
         """\bno\s+ponto\s+seguinte\b""" to " @ONE ",
-        """\b(?:in|into)\s+(?:each|every)\s+(?:of\s+the\s+)?(?:remaining|rem)\s+$ST\b""" to " @AROUND ",
+        """\b(?:in|into)\s+(?:each|every)\s+(?:of\s+the\s+)?(?:remaining|rem)\s+$ST\b""" to " @EACH ",
         """\b(?:in|into)\s+(?:the\s+)?(?:remaining|rem)\s+$ST\b""" to " @AROUND ",
         """\b(?:to|until)\s+(?:the\s+)?end\b""" to " @AROUND ",
         """\b(?:nos|em\s+todos\s+os)\s+pontos\s+restantes\b""" to " @AROUND ",
         """\b(?:no|nos)\s+restantes?\b""" to " @AROUND ",
         """\bate\s+o\s+(?:fim|final)\b""" to " @AROUND ",
-        """\b(?:in|into)\s+(?:each|every)\s+$ST(?:\s+around)?\b""" to " @AROUND ",
+        """\b(?:in|into)\s+(?:each|every)\s+$ST(?:\s+around)?\b""" to " @EACH ",
         """\b(?:all\s+)?around\b""" to " @AROUND ",
-        """\bem\s+(?:todos\s+os|cada|todo\s+o)\s+$ST\b""" to " @AROUND ",
+        """\bem\s+(?:todos\s+os|cada|todo\s+o)\s+$ST\b""" to " @EACH ",
         """\b(?:em\s+)?toda\s+a\s+volta\b""" to " @AROUND ",
         """\b(?:na\s+|a\s+)?volta\s+toda\b""" to " @AROUND ",
-        """\bem\s+todos\b""" to " @AROUND ",
+        """\bem\s+todos\b""" to " @EACH ",
         """\bem\s+volta\b""" to " @AROUND ",
         """\bao\s+redor\b""" to " @AROUND ",
         """\b(?:in\s+|through\s+)?(?:the\s+)?(?:back|front)\s+loops?(?:\s+only)?\b""" to " ",
