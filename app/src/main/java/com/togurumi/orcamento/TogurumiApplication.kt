@@ -14,6 +14,6 @@ class TogurumiApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { store.reconcile() }
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { runCatching { store.cleanUp() } }
     }
 }

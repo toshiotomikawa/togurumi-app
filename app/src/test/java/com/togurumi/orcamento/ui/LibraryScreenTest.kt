@@ -3,6 +3,7 @@ package com.togurumi.orcamento.ui
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
@@ -43,7 +44,7 @@ class LibraryScreenTest {
     private val dao get() = (compose.activity.application as TogurumiApplication).database.recipes()
     private val store get() = (compose.activity.application as TogurumiApplication).store
 
-    private fun seed(vararg recipes: Recipe) = runBlocking { recipes.forEach { store.save(it, it) } }
+    private fun seed(vararg recipes: Recipe) = runBlocking { recipes.forEach { store.save(it) } }
 
     /** Room answers on its own threads, so the screen is waited for rather than assumed. */
     private fun waitFor(text: String) =
@@ -269,7 +270,7 @@ class LibraryScreenTest {
         compose.onNodeWithContentDescription("Voltar").performClick()
 
         waitFor("coelho")
-        compose.onNodeWithText("Coelho J").assertIsDisplayed()
+        compose.onNodeWithText("Coelho J").assertIsDisplayed().assertIsFocused()
         compose.onAllNodesWithText("Estrela").assertCountEquals(0)
         compose.onAllNodes(hasText("Animais") and isSelected()).assertCountEquals(1)
     }

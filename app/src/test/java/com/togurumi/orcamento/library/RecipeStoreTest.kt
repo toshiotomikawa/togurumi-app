@@ -2,7 +2,8 @@ package com.togurumi.orcamento.library
 
 import android.content.Context
 import android.net.Uri
-import android.util.Base64
+import android.graphics.Bitmap
+import android.graphics.Color
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -19,7 +20,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34])
@@ -29,103 +32,126 @@ class RecipeStoreTest {
     private val db = Room.inMemoryDatabaseBuilder(context, RecipeDatabase::class.java).build()
     private val dao = db.recipes()
     private val store = RecipeStore(context, db)
-    private val committed = File(context.filesDir, "photos")
-    private val staged = File(context.filesDir, "photos-staged")
+    private val photos = File(context.filesDir, "photos")
+    private val week = TimeUnit.DAYS.toMillis(7)
 
     @After
     fun close() = db.close()
 
-    /** A real 1×1 PNG, so the check that a picked file is an image has something to pass. */
-    private fun picked(bytes: ByteArray = PNG): Uri =
+    private fun picked(bytes: ByteArray = RED): Uri =
         Uri.fromFile(File.createTempFile("picked", ".png", context.cacheDir).apply { writeBytes(bytes) })
 
     private fun rows() = runBlocking { dao.all().first() }
 
+    private suspend fun add(bytes: ByteArray = RED) = store.addPhoto(picked(bytes))!!
+
     @Test
     fun `saving one draft twice at once keeps one recipe and its photo`() = runBlocking {
-        val photo = store.stage(picked())!!
+        val photo = add()
         val draft = Recipe(name = "Urso", photo = photo)
-        val ids = List(2) { async { store.save(draft, Recipe()) } }.awaitAll()
+        val ids = List(2) { async { store.save(draft) } }.awaitAll()
 
         assertEquals(ids[0], ids[1])
         assertEquals(1, rows().size)
-        assertTrue(File(committed, photo).exists())
-        assertFalse(File(staged, photo).exists())
+        assertTrue(store.photoFile(photo).isFile)
     }
 
     @Test
-    fun `a save repeated after the form came back updates the same recipe`() = runBlocking {
-        val draft = Recipe(name = "Urso")
-        val first = store.save(draft, Recipe())
-        // The restored form still holds id 0 but the same uid.
-        assertEquals(first, store.save(draft.copy(name = "Ursa"), Recipe()))
-        assertEquals(listOf("Ursa"), rows().map { it.name })
-    }
-
-    @Test
-    fun `a photo still named by another recipe is never deleted`() = runBlocking {
-        val photo = store.stage(picked())!!
-        store.save(Recipe(name = "A", photo = photo), Recipe())
-        store.save(Recipe(name = "B", photo = photo), Recipe())
-        store.delete(rows().first { it.name == "A" })
-        assertTrue(File(committed, photo).exists())
-        store.delete(rows().single())
-        assertFalse(File(committed, photo).exists())
-    }
-
-    @Test
-    fun `saving with the photo removed or replaced deletes the old file only after the save`() = runBlocking {
-        val a = store.stage(picked())!!
-        val id = store.save(Recipe(name = "Gato", photo = a), Recipe())
-        val saved = dao.byId(id).first()!!
-
-        val b = store.stage(picked())!!
-        store.save(saved.copy(photo = b), saved)
-        assertFalse(File(committed, a).exists())
-        assertTrue(File(committed, b).exists())
-
-        val withB = dao.byId(id).first()!!
-        store.save(withB.copy(photo = null), withB)
-        assertNull(dao.byId(id).first()!!.photo)
-        assertFalse(File(committed, b).exists())
-    }
-
-    @Test
-    fun `cancelling after the save committed keeps the saved photo`() = runBlocking {
-        val photo = store.stage(picked())!!
-        store.save(Recipe(name = "Polvo", photo = photo), Recipe())
-        // What the form's cancel does with a photo it picked.
-        store.release(photo)
-        assertTrue(File(committed, photo).exists())
+    fun `the same image added twice is one file`() = runBlocking {
+        assertEquals(add(), add())
+        assertEquals(1, photos.listFiles()!!.size)
+        assertTrue(add(BLUE) != add(RED))
     }
 
     @Test
     fun `a file that is not an image is refused and leaves nothing behind`() = runBlocking {
-        assertNull(store.stage(picked(byteArrayOf(1, 2, 3))))
-        assertTrue(staged.listFiles().orEmpty().isEmpty())
+        assertNull(store.addPhoto(picked(byteArrayOf(1, 2, 3))))
+        assertTrue(photos.listFiles().orEmpty().isEmpty())
     }
 
     @Test
-    fun `reconcile finishes promotions, drops orphans and keeps recent staged photos`() = runBlocking {
-        // A row saved just before the app was closed, its photo still staged.
-        val pending = store.stage(picked())!!
-        dao.insert(Recipe(name = "Coruja", photo = pending))
-        val orphan = File(committed.apply { mkdirs() }, "orphan").apply { writeText("x") }
-        val recent = store.stage(picked())!!
-        val old = File(staged, store.stage(picked())!!).apply { setLastModified(0) }
+    fun `nothing is deleted while the app runs`() = runBlocking {
+        val a = add()
+        val id = store.save(Recipe(name = "Gato", photo = a))
+        val b = add(BLUE)
+        store.save(dao.byId(id).first()!!.copy(photo = b))
+        store.save(dao.byId(id).first()!!.copy(photo = null))
+        store.delete(dao.byId(id).first()!!)
+        assertTrue(store.photoFile(a).isFile)
+        assertTrue(store.photoFile(b).isFile)
+    }
 
-        store.reconcile()
+    @Test
+    fun `N1 a restored draft naming a photo cleared at start-up keeps the saved photo`() = runBlocking {
+        val a = add()
+        val id = store.save(Recipe(name = "Gato", photo = a))
+        val saved = dao.byId(id).first()!!
+        val b = add(BLUE)
+        // The app closed with the draft naming b, and a start-up more than a week later cleared b.
+        store.cleanUp(now = System.currentTimeMillis() + week + 1_000)
+        assertFalse(store.photoFile(b).exists())
 
-        assertTrue(File(committed, pending).exists())
+        val refused = runCatching { store.save(saved.copy(name = "Gata", photo = b)) }.exceptionOrNull()
+        assertTrue(refused is PhotoUnavailable)
+        val row = dao.byId(id).first()!!
+        assertEquals("Gato", row.name)
+        assertEquals(a, row.photo)
+        assertTrue(store.photoFile(a).isFile)
+        assertEquals(a, store.savedPhoto(saved))
+    }
+
+    @Test
+    fun `N2 a broken photo file neither commits a row nor stops the start-up clean`() = runBlocking {
+        // A name whose file is a folder, as when the storage is damaged: nothing can read it.
+        val blocked = "0".repeat(64)
+        File(photos, blocked).apply { mkdirs() }.resolve("x").writeText("x")
+        val refused = runCatching { store.save(Recipe(name = "Urso", photo = blocked)) }.exceptionOrNull()
+        assertTrue(refused is PhotoUnavailable)
+        assertTrue(rows().isEmpty())
+
+        dao.insert(Recipe(name = "Urso", photo = blocked))
+        val orphan = File(photos, "orphan").apply { writeText("x") }
+        store.cleanUp(now = System.currentTimeMillis() + week + 1_000)
         assertFalse(orphan.exists())
-        assertTrue(File(staged, recent).exists())
-        assertFalse(old.exists())
+        assertTrue(File(photos, blocked).exists())
+    }
+
+    @Test
+    fun `N3 a retried save finds the saved row by uid and its real photo`() = runBlocking {
+        val a = add()
+        val draft = Recipe(name = "Polvo", photo = a)
+        store.save(draft)
+        // The form never learned the id; its retry names a photo that is gone.
+        val refused = runCatching { store.save(draft.copy(name = "Polva", photo = "gone")) }.exceptionOrNull()
+        assertTrue(refused is PhotoUnavailable)
+        assertEquals(a, rows().single().photo)
+        assertEquals(a, store.savedPhoto(draft))
+
+        val b = add(BLUE)
+        store.save(draft.copy(photo = b))
+        assertEquals(listOf(b), rows().map { it.photo })
+    }
+
+    @Test
+    fun `start-up clean deletes only old files no recipe names`() = runBlocking {
+        val used = add()
+        store.save(Recipe(name = "Coruja", photo = used))
+        val unused = add(BLUE)
+        store.cleanUp(now = System.currentTimeMillis() + week - 60_000)
+        assertTrue(store.photoFile(unused).isFile)
+
+        store.cleanUp(now = System.currentTimeMillis() + week + 1_000)
+        assertFalse(store.photoFile(unused).exists())
+        assertTrue(store.photoFile(used).isFile)
     }
 
     private companion object {
-        val PNG: ByteArray = Base64.decode(
-            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
-            Base64.DEFAULT,
-        )
+        /** Two real 1×1 PNGs with different bytes. */
+        val RED = png(Color.RED)
+        val BLUE = png(Color.BLUE)
+
+        fun png(color: Int): ByteArray = ByteArrayOutputStream().also {
+            Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).apply { eraseColor(color) }.compress(Bitmap.CompressFormat.PNG, 100, it)
+        }.toByteArray()
     }
 }

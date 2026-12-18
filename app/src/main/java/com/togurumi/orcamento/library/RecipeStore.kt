@@ -10,96 +10,90 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.security.DigestInputStream
+import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
+/** The photo a draft names is gone or is not an image; nothing was saved. */
+class PhotoUnavailable : Exception()
+
 /**
- * The one owner of recipe rows and their photo files, so a file is never lost or deleted while a row needs it.
+ * The one owner of recipe rows and their photo files.
  *
- * A picked photo is first staged. It moves to the committed photos only after the row naming it is saved.
- * A file is deleted only when no saved row names it. [reconcile] repairs what an interruption left half done.
+ * A photo is stored once under the hash of its bytes, so adding the same image twice writes nothing new.
+ * Nothing is deleted while the app runs: a draft can always come back to its picture.
+ * [cleanUp], at start-up, deletes only files no row names that are older than a week.
  */
 class RecipeStore(context: Context, private val db: RecipeDatabase) {
     private val dao = db.recipes()
-    private val committed = File(context.filesDir, "photos")
-    private val staged = File(context.filesDir, "photos-staged")
+    private val photos = File(context.filesDir, "photos")
     private val resolver = context.contentResolver
     private val lock = Mutex()
 
-    /** Where the photo [name] is now: committed, or still staged by a form. */
-    fun photoFile(name: String): File = File(committed, name).takeIf { it.exists() } ?: File(staged, name)
+    fun photoFile(name: String) = File(photos, name)
 
-    /** Copies a picked image into staging and returns its name, or null when it cannot be read or is not an image. */
-    suspend fun stage(uri: Uri): String? = withContext(Dispatchers.IO) {
-        staged.mkdirs()
-        val name = UUID.randomUUID().toString()
-        val partial = File(staged, "$name.part")
-        val ok = runCatching {
-            val input = resolver.openInputStream(uri) ?: return@runCatching false
-            input.use { source -> partial.outputStream().use { source.copyTo(it) } }
-            isImage(partial) && partial.renameTo(File(staged, name))
-        }.getOrDefault(false)
-        partial.delete()
-        if (ok) name else null
-    }
-
-    /**
-     * Saves [draft] as one snapshot and returns its row id. Saving the same draft again updates the same row,
-     * found by its [Recipe.uid], so a second tap or a save repeated after rotation never makes a copy.
-     * It finishes even if the screen that asked goes away.
-     */
-    suspend fun save(draft: Recipe, original: Recipe): Long = withContext(NonCancellable + Dispatchers.IO) {
-        lock.withLock {
-            val id = db.withTransaction {
-                val existing = if (draft.id != 0L) draft.id else dao.idOf(draft.uid)
-                if (existing == null) dao.insert(draft.copy(id = 0)) else existing.also { dao.update(draft.copy(id = it)) }
+    /** Copies a picked image into the app and returns its name, or null when it cannot be read or is not an image. */
+    suspend fun addPhoto(uri: Uri): String? = withContext(NonCancellable + Dispatchers.IO) {
+        photos.mkdirs()
+        val partial = File(photos, "${UUID.randomUUID()}.part")
+        try {
+            val digest = MessageDigest.getInstance("SHA-256")
+            val input = resolver.openInputStream(uri) ?: return@withContext null
+            DigestInputStream(input, digest).use { source -> partial.outputStream().use { source.copyTo(it) } }
+            if (!isImage(partial)) return@withContext null
+            val name = digest.digest().joinToString("") { "%02x".format(it) }
+            val target = photoFile(name)
+            if (!isImage(target) && !partial.renameTo(target)) {
+                target.deleteRecursively()
+                if (!partial.renameTo(target)) return@withContext null
             }
-            draft.photo?.let(::promote)
-            if (original.photo != draft.photo) deleteIfUnused(original.photo)
-            id
+            name
+        } catch (e: Exception) {
+            null
+        } finally {
+            partial.delete()
         }
     }
 
-    /** Lets go of a photo a form no longer shows. It is deleted only if no saved row names it. */
-    suspend fun release(photo: String?) = withContext(NonCancellable + Dispatchers.IO) {
-        lock.withLock { deleteIfUnused(photo) }
+    /**
+     * Saves [draft] as one snapshot and returns its row id. The row is found by id or by its uid, so a second tap or
+     * a save repeated after rotation updates the same row. If the photo the draft names is no longer a readable image,
+     * nothing is saved and [PhotoUnavailable] is thrown; the row keeps the photo it had.
+     */
+    suspend fun save(draft: Recipe): Long = withContext(NonCancellable + Dispatchers.IO) {
+        lock.withLock {
+            db.withTransaction {
+                val existing = if (draft.id != 0L) draft.id else dao.idOf(draft.uid)
+                val kept = existing?.let { dao.photoOf(it) }
+                if (draft.photo != null && draft.photo != kept && !isImage(photoFile(draft.photo))) throw PhotoUnavailable()
+                if (existing == null) dao.insert(draft.copy(id = 0)) else existing.also { dao.update(draft.copy(id = it)) }
+            }
+        }
+    }
+
+    /** The photo the saved row for [draft] names now, found by id or uid. */
+    suspend fun savedPhoto(draft: Recipe): String? = withContext(Dispatchers.IO) {
+        (if (draft.id != 0L) draft.id else dao.idOf(draft.uid))?.let { dao.photoOf(it) }
     }
 
     suspend fun delete(recipe: Recipe) = withContext(NonCancellable + Dispatchers.IO) {
-        lock.withLock {
-            dao.delete(recipe)
-            deleteIfUnused(recipe.photo)
-        }
+        lock.withLock { dao.delete(recipe) }
     }
 
-    /**
-     * Run at start-up. Finishes moving photos whose row was saved, deletes committed files no row names,
-     * and deletes staged files older than [stagedFor]: a younger one may belong to a form restored after the app was closed.
-     */
-    suspend fun reconcile(now: Long = System.currentTimeMillis(), stagedFor: Long = TimeUnit.DAYS.toMillis(1)) =
+    /** Run at start-up: deletes photo files no row names and older than [keepFor]. One bad file never stops the rest. */
+    suspend fun cleanUp(now: Long = System.currentTimeMillis(), keepFor: Long = TimeUnit.DAYS.toMillis(7)) =
         withContext(NonCancellable + Dispatchers.IO) {
             lock.withLock {
                 val used = dao.photos().toSet()
-                used.forEach(::promote)
-                committed.listFiles()?.filter { it.name !in used }?.forEach { it.delete() }
-                staged.listFiles()?.filter { now - it.lastModified() > stagedFor }?.forEach { it.delete() }
+                photos.listFiles().orEmpty().forEach { file ->
+                    runCatching { if (file.name !in used && now - file.lastModified() > keepFor) file.deleteRecursively() }
+                }
             }
         }
 
-    private fun promote(name: String) {
-        val from = File(staged, name)
-        if (!from.exists()) return
-        committed.mkdirs()
-        if (!from.renameTo(File(committed, name))) from.copyTo(File(committed, name), overwrite = true).also { from.delete() }
-    }
-
-    private suspend fun deleteIfUnused(name: String?) {
-        if (name == null || dao.photoUses(name) > 0) return
-        File(committed, name).delete()
-        File(staged, name).delete()
-    }
-
     private fun isImage(file: File): Boolean {
+        if (!file.isFile) return false
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.path, bounds)
         return bounds.outWidth > 0 && bounds.outHeight > 0

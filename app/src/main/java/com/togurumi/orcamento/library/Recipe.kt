@@ -56,8 +56,8 @@ interface RecipeDao {
     @Update
     suspend fun update(recipe: Recipe)
 
-    @Query("SELECT COUNT(*) FROM recipe WHERE photo = :name")
-    suspend fun photoUses(name: String): Int
+    @Query("SELECT photo FROM recipe WHERE id = :id")
+    suspend fun photoOf(id: Long): String?
 
     @Query("SELECT photo FROM recipe WHERE photo IS NOT NULL")
     suspend fun photos(): List<String>

@@ -68,6 +68,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -80,6 +82,7 @@ import androidx.compose.ui.unit.dp
 import com.togurumi.orcamento.TogurumiApplication
 import com.togurumi.orcamento.library.Recipe
 import com.togurumi.orcamento.library.RecipeDao
+import com.togurumi.orcamento.library.PhotoUnavailable
 import com.togurumi.orcamento.library.RecipeStore
 import com.togurumi.orcamento.library.categoriesOf
 import com.togurumi.orcamento.library.filterRecipes
@@ -112,6 +115,8 @@ fun LibraryScreen() {
     var editingId by rememberSaveable { mutableStateOf<Long?>(null) }
     val filters = rememberSaveable(saver = ListFilters.saver) { ListFilters() }
     val scroll = rememberLazyListState()
+    // The row she opened, to give focus back to when she returns to the list.
+    var returnTo by rememberSaveable { mutableStateOf<Long?>(null) }
     // Read here, so the list is already there to restore its scroll when a recipe is closed.
     val dao = rememberRecipeDao()
     val all by remember { dao.all() }.collectAsState(initial = null)
@@ -127,7 +132,12 @@ fun LibraryScreen() {
             onCancel = { editingId = null },
         )
         open != null -> RecipeDetail(open, onBack = { openId = null }, onEdit = { editingId = open })
-        else -> RecipeList(all, filters, scroll, onOpen = { openId = it }, onAdd = { editingId = NEW })
+        else -> RecipeList(
+            all, filters, scroll, returnTo,
+            onReturned = { returnTo = null },
+            onOpen = { returnTo = it; openId = it },
+            onAdd = { editingId = NEW },
+        )
     }
 }
 
@@ -146,7 +156,15 @@ private class ListFilters(query: String = "", category: String? = null, favorite
 }
 
 @Composable
-private fun RecipeList(all: List<Recipe>?, filters: ListFilters, scroll: LazyListState, onOpen: (Long) -> Unit, onAdd: () -> Unit) {
+private fun RecipeList(
+    all: List<Recipe>?,
+    filters: ListFilters,
+    scroll: LazyListState,
+    returnTo: Long?,
+    onReturned: () -> Unit,
+    onOpen: (Long) -> Unit,
+    onAdd: () -> Unit,
+) {
     val dao = rememberRecipeDao()
     val scope = rememberCoroutineScope()
     val categories = categoriesOf(all.orEmpty())
@@ -193,6 +211,16 @@ private fun RecipeList(all: List<Recipe>?, filters: ListFilters, scroll: LazyLis
                 // The end of the list leaves room for the add button, so the last row's heart can be reached.
                 else -> LazyColumn(Modifier.fillMaxSize(), state = scroll, contentPadding = PaddingValues(bottom = FAB_CLEARANCE)) {
                     items(recipes, key = { it.id }) { recipe ->
+                        // Focus goes back to the row she opened, or to the first row if that one is gone.
+                        val focus = remember { FocusRequester() }
+                        val target = returnTo != null &&
+                            (recipe.id == returnTo || (recipe == recipes.first() && recipes.none { it.id == returnTo }))
+                        LaunchedEffect(target) {
+                            if (target) {
+                                focus.requestFocus()
+                                onReturned()
+                            }
+                        }
                         ListItem(
                             headlineContent = { Text(recipe.name) },
                             supportingContent = recipe.category.takeIf { it.isNotBlank() }?.let { { Text(it) } },
@@ -200,7 +228,7 @@ private fun RecipeList(all: List<Recipe>?, filters: ListFilters, scroll: LazyLis
                             trailingContent = {
                                 FavoriteAction(recipe.favorite) { scope.launch { dao.setFavorite(recipe.id, !recipe.favorite) } }
                             },
-                            modifier = Modifier.clickable { onOpen(recipe.id) }.padding(horizontal = 12.dp),
+                            modifier = Modifier.focusRequester(focus).clickable { onOpen(recipe.id) }.padding(horizontal = 12.dp),
                         )
                     }
                 }
@@ -322,43 +350,43 @@ private fun RecipeForm(id: Long, onSaved: (Long) -> Unit, onCancel: () -> Unit) 
 private fun RecipeFields(original: Recipe, store: RecipeStore, onSaved: (Long) -> Unit, onCancel: () -> Unit) {
     val scope = rememberCoroutineScope()
     var draft by rememberSaveable(stateSaver = recipeSaver) { mutableStateOf(original) }
-    // While a save runs nothing else may change the draft or its photo; the flag is read and set in the same tap.
+    // Set in the same tap or callback that starts the work, so nothing can slip in before the screen redraws:
+    // no second save, and no save or second pick while a picked photo is still being copied.
     var saving by remember { mutableStateOf(false) }
+    var copying by remember { mutableStateOf(false) }
     var problem by remember { mutableStateOf<String?>(null) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null && !saving) {
+        if (uri != null && !saving && !copying) {
+            copying = true
             scope.launch {
-                val picked = store.stage(uri)
-                if (picked == null) {
+                val added = store.addPhoto(uri)
+                if (added == null) {
                     problem = "Não deu para abrir essa imagem. A foto anterior foi mantida."
-                    return@launch
+                } else {
+                    draft = draft.copy(photo = added)
+                    problem = null
                 }
-                if (saving) return@launch store.release(picked)
-                val replaced = draft.photo
-                draft = draft.copy(photo = picked)
-                problem = null
-                if (replaced != original.photo) store.release(replaced)
+                copying = false
             }
         }
     }
-    val cancel: () -> Unit = {
-        if (!saving) {
-            val dropped = draft.photo
-            if (dropped != original.photo) scope.launch { store.release(dropped) }
-            onCancel()
-        }
-    }
+    // Files are never deleted here; a photo nobody saved is cleared at a later start-up.
+    val cancel: () -> Unit = { if (!saving) onCancel() }
     val save: () -> Unit = save@{
-        if (saving || draft.name.isBlank()) return@save
+        if (saving || copying || draft.name.isBlank()) return@save
         saving = true
         val snapshot = draft
         scope.launch {
-            runCatching { store.save(snapshot, original) }
-                .onSuccess(onSaved)
-                .onFailure {
-                    saving = false
-                    problem = "Não foi possível salvar. Os dados continuam aqui; tente de novo."
-                }
+            try {
+                onSaved(store.save(snapshot))
+            } catch (e: PhotoUnavailable) {
+                draft = draft.copy(photo = store.savedPhoto(snapshot))
+                problem = "A foto escolhida não está mais no aparelho. Escolha de novo, ou salve com a foto anterior."
+                saving = false
+            } catch (e: Exception) {
+                problem = "Não foi possível salvar. Os dados continuam aqui; tente de novo."
+                saving = false
+            }
         }
     }
     BackHandler(onBack = cancel)
@@ -368,7 +396,7 @@ private fun RecipeFields(original: Recipe, store: RecipeStore, onSaved: (Long) -
         Row(Modifier.padding(start = 24.dp, end = 24.dp, top = 24.dp), verticalAlignment = Alignment.CenterVertically) {
             IconAction(Icons.AutoMirrored.Filled.ArrowBack, "Cancelar", enabled = !saving, onClick = cancel)
             Spacer(Modifier.weight(1f))
-            Button(enabled = draft.name.isNotBlank() && !saving, onClick = save) { Text("Salvar") }
+            Button(enabled = draft.name.isNotBlank() && !saving && !copying, onClick = save) { Text("Salvar") }
         }
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
@@ -378,17 +406,15 @@ private fun RecipeFields(original: Recipe, store: RecipeStore, onSaved: (Long) -
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 RecipePhoto(draft.photo, Modifier.size(96.dp), 96.dp)
                 OutlinedButton(
-                    enabled = !saving,
+                    enabled = !saving && !copying,
                     onClick = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                 ) {
                     Text(if (draft.photo == null) "Escolher foto" else "Trocar foto")
                 }
                 if (draft.photo != null) {
-                    TextButton(enabled = !saving, onClick = {
-                        val removed = draft.photo
-                        draft = draft.copy(photo = null)
-                        if (removed != original.photo) scope.launch { store.release(removed) }
-                    }) { Text("Remover foto") }
+                    TextButton(enabled = !saving && !copying, onClick = { draft = draft.copy(photo = null) }) {
+                        Text("Remover foto")
+                    }
                 }
             }
             val edit = !saving
