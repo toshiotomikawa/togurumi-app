@@ -86,8 +86,6 @@ fun QuoteScreen(settings: PricingSettings = PricingSettings()) {
             .padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("Orçamento", style = MaterialTheme.typography.headlineMedium)
-
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             NumberField("Horas", hours, { hours = it }, Modifier.weight(1f))
             NumberField("Valor da hora (R$)", rate, { rate = it }, Modifier.weight(1f))
