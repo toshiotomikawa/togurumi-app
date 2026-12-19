@@ -95,6 +95,9 @@ fun filterRecipes(all: List<Recipe>, query: String, category: String?, favorites
     }.sortedWith(compareBy(portuguese) { it.name })
 }
 
+/** The categories the maker chose, offered in the form in alphabetical order. */
+val CATEGORIES = listOf("Almofadas", "Animais", "Chapéus e acessórios", "Chaveiros", "Comidas", "Outros", "Personagens")
+
 /** The categories in use, in alphabetical order. */
 fun categoriesOf(all: List<Recipe>): List<String> =
     all.map { it.category.trim() }.filter { it.isNotEmpty() }.distinct().sortedWith(portuguese)

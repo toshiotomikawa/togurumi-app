@@ -19,7 +19,7 @@ class PricingTest {
     @Test
     fun `full formula with default settings`() {
         // labour 4 h x 15 = 60.00; materials 13.68 x 3 = 41.04 and 5.00 x 2 = 10.00, so 51.04
-        // base 111.04; fee 10 + 11.104 = 21.10; total 132.14; customer 133; deposit 66.50
+        // base 111.04; fee 10 + 11.104 = 21.10; total 132.14; customer 133; deposit 66.50 rounded up to 67
         val q = calculateQuote(
             hours = bd("4"),
             materials = listOf(MaterialItem(bd("13.68"), bd("3")), MaterialItem(bd("5"), bd("2"))),
@@ -30,8 +30,8 @@ class PricingTest {
         assertEquals(bd("21.10"), q.customFee)
         assertEquals(bd("132.14"), q.exactTotal)
         assertEquals(bd("133"), q.customerPrice)
-        assertEquals(bd("66.50"), q.deposit)
-        assertEquals(bd("66.50"), q.remainder)
+        assertEquals(bd("67"), q.deposit)
+        assertEquals(bd("66"), q.remainder)
     }
 
     @Test
@@ -40,8 +40,8 @@ class PricingTest {
         val q = calculateQuote(hours = bd("0"), materials = listOf(MaterialItem(bd("70.38"), bd("1"))))
         assertEquals(bd("87.42"), q.exactTotal)
         assertEquals(bd("88"), q.customerPrice)
-        assertEquals(bd("44.00"), q.deposit)
-        assertEquals(bd("44.00"), q.remainder)
+        assertEquals(bd("44"), q.deposit)
+        assertEquals(bd("44"), q.remainder)
     }
 
     @Test
@@ -66,7 +66,7 @@ class PricingTest {
 
     @Test
     fun `discount comes off cents before rounding up`() {
-        // 87.42 - 0.50 = 86.92, shown as 87; deposit 43.50
+        // 87.42 - 0.50 = 86.92, shown as 87; deposit 43.50 rounded up to 44
         val q = calculateQuote(
             hours = bd("0"),
             materials = listOf(MaterialItem(bd("70.38"), bd("1"))),
@@ -74,8 +74,8 @@ class PricingTest {
         )
         assertEquals(bd("86.92"), q.exactTotal)
         assertEquals(bd("87"), q.customerPrice)
-        assertEquals(bd("43.50"), q.deposit)
-        assertEquals(bd("43.50"), q.remainder)
+        assertEquals(bd("44"), q.deposit)
+        assertEquals(bd("43"), q.remainder)
     }
 
     @Test
@@ -87,15 +87,15 @@ class PricingTest {
 
     @Test
     fun `non-default deposit percentage`() {
-        // 88 at 30%: 26.40 + 61.60
+        // 88 at 30%: 26.40 rounded up to 27, and 61
         val q = calculateQuote(
             hours = bd("0"),
             materials = listOf(MaterialItem(bd("70.38"), bd("1"))),
             settings = PricingSettings(depositPercent = bd("30")),
         )
         assertEquals(bd("88"), q.customerPrice)
-        assertEquals(bd("26.40"), q.deposit)
-        assertEquals(bd("61.60"), q.remainder)
+        assertEquals(bd("27"), q.deposit)
+        assertEquals(bd("61"), q.remainder)
     }
 
     @Test
@@ -125,16 +125,16 @@ class PricingTest {
     }
 
     @Test
-    fun `odd price splits the deposit into cents`() {
-        // 98 - 11 = 87.00, so 43.50 + 43.50
+    fun `odd price rounds the deposit up to a whole real`() {
+        // 98 - 11 = 87.00, so 44 + 43
         val q = calculateQuote(
             hours = bd("0"),
             materials = listOf(MaterialItem(bd("80"), bd("1"))),
             discount = bd("11"),
         )
         assertEquals(bd("87"), q.customerPrice)
-        assertEquals(bd("43.50"), q.deposit)
-        assertEquals(bd("43.50"), q.remainder)
+        assertEquals(bd("44"), q.deposit)
+        assertEquals(bd("43"), q.remainder)
     }
 
     @Test

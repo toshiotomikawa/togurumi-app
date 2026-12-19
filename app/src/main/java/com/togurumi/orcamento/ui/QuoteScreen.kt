@@ -144,8 +144,8 @@ private fun Breakdown(q: Quote) {
             Text("Para a cliente", style = MaterialTheme.typography.titleMedium)
             if (q.discount.signum() > 0) Line("Desconto", "− " + formatReais(q.discount))
             Line("Preço", formatWholeReais(q.customerPrice), bold = true)
-            Line("Sinal", formatReais(q.deposit))
-            Line("Restante", formatReais(q.remainder))
+            Line("Sinal", formatWholeReais(q.deposit))
+            Line("Restante", formatWholeReais(q.remainder))
         }
     }
 }

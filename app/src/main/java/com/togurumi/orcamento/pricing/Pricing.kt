@@ -39,6 +39,7 @@ data class Quote(
     val exactTotal: BigDecimal,
     /** What the customer sees: exactTotal rounded up to the next whole real. */
     val customerPrice: BigDecimal,
+    /** Rounded up to a whole real: 87 splits into 44 and 43. */
     val deposit: BigDecimal,
     val remainder: BigDecimal,
 )
@@ -48,7 +49,7 @@ private val HUNDRED = BigDecimal("100")
 /** Every money line is rounded to cents, half up, where it is computed, so the breakdown adds up on screen. */
 fun cents(value: BigDecimal): BigDecimal = value.setScale(2, RoundingMode.HALF_UP)
 
-// Never Kotlin's `/` on BigDecimal: it keeps the dividend's scale and rounds half-even (50% of 87 would be 44).
+// Never Kotlin's `/` on BigDecimal: it keeps the dividend's scale and rounds half-even (50% of 85 would be 42).
 private fun percentOf(value: BigDecimal, percent: BigDecimal) = value.multiply(percent).divide(HUNDRED, MathContext.DECIMAL64)
 
 /** Cost of the grams used from a pack: 57 g of a 24.00 pack of 100 g costs 13.68. */
@@ -79,7 +80,7 @@ fun calculateQuote(
     require(exactTotal.signum() >= 0) { "O desconto é maior que o total" }
 
     val customerPrice = exactTotal.setScale(0, RoundingMode.CEILING)
-    val deposit = cents(percentOf(customerPrice, settings.depositPercent))
+    val deposit = percentOf(customerPrice, settings.depositPercent).setScale(0, RoundingMode.CEILING)
     return Quote(
         labour = labour,
         materials = materialsTotal,
@@ -89,6 +90,6 @@ fun calculateQuote(
         exactTotal = exactTotal,
         customerPrice = customerPrice,
         deposit = deposit,
-        remainder = cents(customerPrice) - deposit,
+        remainder = customerPrice - deposit,
     )
 }

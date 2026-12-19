@@ -9,11 +9,14 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
@@ -56,6 +59,9 @@ class LibraryScreenTest {
     private fun waitFor(text: String) =
         compose.waitUntil(5_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
 
+    private fun waitForIcon(label: String) =
+        compose.waitUntil(5_000) { compose.onAllNodes(hasContentDescription(label)).fetchSemanticsNodes().isNotEmpty() }
+
     private fun waitGone(text: String) =
         compose.waitUntil(5_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isEmpty() }
 
@@ -80,7 +86,7 @@ class LibraryScreenTest {
         waitFor("Nenhuma receita ainda")
         compose.onNodeWithContentDescription("Nova receita").performClick()
         compose.onNodeWithText("Nome da peça").performTextInput("Urso Mel")
-        compose.onNodeWithText("Categoria").performTextInput("Animais")
+        compose.onNodeWithText("Animais").performScrollTo().performClick()
         compose.onNodeWithText("Partes e carreiras (cole a receita)").performTextInput("R1: 6 sc in MR (6)")
         compose.onNodeWithText("Salvar").performClick()
 
@@ -90,6 +96,27 @@ class LibraryScreenTest {
         compose.onNodeWithContentDescription("Voltar").performClick()
         waitFor("Animais")
         compose.onAllNodesWithText("Urso Mel").assertCountEquals(1)
+    }
+
+    @Test
+    fun `the form offers the seven categories and keeps an older one`() {
+        seed(Recipe(name = "Estrela", category = "Decoração"))
+        openLibrary()
+        waitFor("Estrela")
+        compose.onNodeWithText("Estrela").performClick()
+        waitForIcon("Editar receita")
+        compose.onNodeWithContentDescription("Editar receita").performClick()
+        waitFor("Chaveiros")
+
+        listOf("Almofadas", "Animais", "Chapéus e acessórios", "Chaveiros", "Comidas", "Outros", "Personagens")
+            .forEach { compose.onNodeWithText(it).assertIsNotSelected() }
+        compose.onNodeWithText("Decoração").assertIsSelected()
+
+        compose.onNodeWithText("Chaveiros").performScrollTo().performClick()
+        compose.onNodeWithText("Chaveiros").assertIsSelected()
+        compose.onNodeWithText("Decoração").assertIsNotSelected()
+        compose.onNodeWithText("Salvar").performClick()
+        compose.waitUntil(5_000) { runBlocking { dao.all().first().single().category == "Chaveiros" } }
     }
 
     @Test
@@ -272,7 +299,7 @@ class LibraryScreenTest {
         compose.onNode(hasScrollToIndexAction()).performScrollToIndex(9)
         waitFor("Coelho J")
         compose.onNodeWithText("Coelho J").performClick()
-        waitGone("Buscar por nome ou designer")
+        waitForIcon("Voltar")
         compose.onNodeWithContentDescription("Voltar").performClick()
 
         waitFor("coelho")

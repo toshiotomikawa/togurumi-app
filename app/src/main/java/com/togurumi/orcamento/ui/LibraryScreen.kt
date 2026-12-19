@@ -14,6 +14,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -87,6 +88,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.togurumi.orcamento.TogurumiApplication
+import com.togurumi.orcamento.library.CATEGORIES
 import com.togurumi.orcamento.library.Recipe
 import com.togurumi.orcamento.library.RecipeDao
 import com.togurumi.orcamento.library.PhotoUnavailable
@@ -449,13 +451,31 @@ private fun RecipeFields(original: Recipe, store: RecipeStore, onSaved: (Long) -
             Field("Nome da peça", draft.name, edit) { draft = draft.copy(name = it) }
             Field("Designer (nome ou @)", draft.designer, edit) { draft = draft.copy(designer = it) }
             Field("Link do post original", draft.link, edit) { draft = draft.copy(link = it) }
-            Field("Categoria", draft.category, edit) { draft = draft.copy(category = it) }
+            CategoryChoice(draft.category.trim(), original.category.trim(), edit) { draft = draft.copy(category = it) }
             Field("Materiais", draft.materials, edit, multiline = true) { draft = draft.copy(materials = it) }
             Field("Tamanho final", draft.finalSize, edit) { draft = draft.copy(finalSize = it) }
             Field("Abreviações", draft.abbreviations, edit, multiline = true) { draft = draft.copy(abbreviations = it) }
             Field("Partes e carreiras (cole a receita)", draft.pattern, edit, multiline = true) { draft = draft.copy(pattern = it) }
             Field("Montagem", draft.assembly, edit, multiline = true) { draft = draft.copy(assembly = it) }
             Field("Observações", draft.notes, edit, multiline = true) { draft = draft.copy(notes = it) }
+        }
+    }
+}
+
+/** One of the maker's categories, or none. A category [saved] before the list was fixed is offered too, so editing never loses it. */
+@Composable
+private fun CategoryChoice(selected: String, saved: String, enabled: Boolean, onChange: (String) -> Unit) {
+    Column {
+        Text("Categoria", style = MaterialTheme.typography.titleMedium)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            (CATEGORIES + saved).filter { it.isNotEmpty() }.distinct().forEach { c ->
+                FilterChip(
+                    selected = selected == c,
+                    onClick = { onChange(if (selected == c) "" else c) },
+                    enabled = enabled,
+                    label = { Text(c) },
+                )
+            }
         }
     }
 }
