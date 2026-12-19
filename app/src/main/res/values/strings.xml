@@ -1,5 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Provisional name: the real one is still open. -->
-    <string name="app_name">Orçamento Togurumi</string>
+    <string name="app_name">Togurumi</string>
 </resources>

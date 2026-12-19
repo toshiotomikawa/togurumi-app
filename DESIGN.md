@@ -1,6 +1,6 @@
 ---
 version: alpha
-name: Togurumi Orçamento
+name: Togurumi
 description: Android app for quoting amigurumi orders and checking stitch counts in a pasted pattern. Material 3 baseline theme, light only.
 colors:
   primary: "#6750A4"
