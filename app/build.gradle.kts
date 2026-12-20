@@ -23,7 +23,14 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
-    testOptions { unitTests.isIncludeAndroidResources = true }
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            // Screenshot tests write their pictures to build/outputs/roborazzi on every run.
+            it.systemProperty("roborazzi.test.record", "true")
+            it.systemProperty("robolectric.pixelCopyRenderMode", "hardware")
+        }
+    }
 }
 
 dependencies {
@@ -41,5 +48,7 @@ dependencies {
     testImplementation(platform("androidx.compose:compose-bom:2025.05.00"))
     testImplementation("androidx.compose.ui:ui-test-junit4")
     testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi:1.46.1")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.46.1")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

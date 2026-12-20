@@ -9,13 +9,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Card
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -29,7 +33,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.unit.dp
 import com.togurumi.orcamento.pricing.MaterialItem
 import com.togurumi.orcamento.pricing.PricingSettings
 import com.togurumi.orcamento.pricing.Quote
@@ -37,6 +40,9 @@ import com.togurumi.orcamento.pricing.calculateQuote
 import com.togurumi.orcamento.pricing.formatReais
 import com.togurumi.orcamento.pricing.formatWholeReais
 import com.togurumi.orcamento.pricing.parseDecimal
+import com.togurumi.orcamento.ui.theme.LocalMotion
+import com.togurumi.orcamento.ui.theme.Palette
+import com.togurumi.orcamento.ui.theme.Space
 import java.math.BigDecimal
 
 private data class MaterialRow(val cost: String = "", val multiplier: String)
@@ -62,6 +68,7 @@ fun QuoteScreen(settings: PricingSettings = PricingSettings()) {
     var discount by rememberSaveable { mutableStateOf("") }
     val rows = rememberSaveable(saver = rowsSaver) { mutableStateListOf(MaterialRow(multiplier = defaultMultiplier)) }
     val started = hours.isNotBlank() || rows.any { it.cost.isNotBlank() }
+    val motion = LocalMotion.current
 
     val quote: Result<Quote> = runCatching {
         val items = rows.map {
@@ -78,83 +85,115 @@ fun QuoteScreen(settings: PricingSettings = PricingSettings()) {
         )
     }
 
+    val stacked = largeText()
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
             .imePadding()
-            .padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(Space.m),
+        verticalArrangement = Arrangement.spacedBy(Space.s),
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            NumberField("Horas", hours, { hours = it }, Modifier.weight(1f))
-            NumberField("Valor da hora (R$)", rate, { rate = it }, Modifier.weight(1f))
+        Pair(stacked) { first ->
+            NumberField("Horas", hours, { hours = it }, first)
+            NumberField("Valor da hora (R$)", rate, { rate = it }, first)
         }
 
-        Text("Materiais", style = MaterialTheme.typography.titleMedium)
+        SectionTitle("Materiais", Modifier.padding(top = Space.xs))
         rows.forEachIndexed { index, row ->
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                NumberField("Custo (R$)", row.cost, { rows[index] = row.copy(cost = it) }, Modifier.weight(1f))
-                NumberField("Multiplicador", row.multiplier, { rows[index] = row.copy(multiplier = it) }, Modifier.weight(1f))
-                TextButton(onClick = { rows.removeAt(index) }) { Text("Remover") }
+            Column {
+                // Each material is named, with its own Remover beside the name.
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Material ${index + 1}", color = Palette.body, modifier = Modifier.weight(1f))
+                    TextButton(
+                        onClick = { rows.removeAt(index) },
+                        colors = ButtonDefaults.textButtonColors(contentColor = Palette.choc2),
+                    ) { Text("Remover") }
+                }
+                Pair(stacked) { field ->
+                    NumberField("Custo (R$)", row.cost, { rows[index] = row.copy(cost = it) }, field)
+                    NumberField("Multiplicador", row.multiplier, { rows[index] = row.copy(multiplier = it) }, field)
+                }
             }
         }
-        OutlinedButton(onClick = { rows.add(MaterialRow(multiplier = defaultMultiplier)) }) {
+        val press = remember { MutableInteractionSource() }
+        FilledTonalButton(
+            onClick = { rows.add(MaterialRow(multiplier = defaultMultiplier)) },
+            colors = ButtonDefaults.filledTonalButtonColors(containerColor = Palette.oliveSoft, contentColor = Palette.oliveDark),
+            interactionSource = press,
+            modifier = Modifier.pressScale(press),
+        ) {
             Text("Adicionar material")
         }
 
         NumberField("Desconto (R$, opcional)", discount, { discount = it }, Modifier.fillMaxWidth())
 
-        if (started) {
-            quote.fold(
-                onSuccess = { Breakdown(it) },
-                onFailure = { Text(it.message ?: "Confira os valores", color = MaterialTheme.colorScheme.error) },
-            )
+        Swap(
+            target = if (started) quote else null,
+            key = { it?.isSuccess },
+            label = "quote",
+            transition = { fadeIn(motion.standard()) togetherWith fadeOut(motion.quick()) },
+        ) { shown, _ ->
+            when {
+                shown == null -> EmptyState(BearWithCoin, "Ursinho de crochê segurando uma moeda", "Preencha as horas e os materiais para ver o preço 🧸")
+                else -> shown.fold(
+                    onSuccess = { Breakdown(it) },
+                    onFailure = {
+                        Paper(color = Palette.errorSoft, contentColor = Palette.error, padding = Space.s) {
+                            Text(it.message ?: "Confira os valores", fontWeight = FontWeight.SemiBold)
+                        }
+                    },
+                )
+            }
         }
+    }
+}
+
+/** Two fields side by side, or one above the other when the text is large. */
+@Composable
+private fun Pair(stacked: Boolean, content: @Composable (Modifier) -> Unit) {
+    if (stacked) {
+        Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) { content(Modifier.fillMaxWidth()) }
+    } else {
+        Row(horizontalArrangement = Arrangement.spacedBy(Space.xs)) { content(Modifier.weight(1f)) }
     }
 }
 
 @Composable
 private fun NumberField(label: String, value: String, onChange: (String) -> Unit, modifier: Modifier) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onChange,
-        label = { Text(label) },
-        singleLine = true,
-        keyboardOptions = numberKeyboard,
-        modifier = modifier,
-    )
+    // A value that is not a number is marked on its own field, not only in the message below.
+    TogurumiField(label, value, onChange, modifier, keyboardOptions = numberKeyboard, isError = value.isNotBlank() && parseDecimal(value) == null)
 }
 
 @Composable
 private fun Breakdown(q: Quote) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Cálculo interno", style = MaterialTheme.typography.titleMedium)
+    Paper {
+        Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+            // What the customer pays comes first; how it was reached follows.
+            SectionTitle("Para a cliente")
+            if (q.discount.signum() > 0) Line("Desconto", "− " + formatReais(q.discount))
+            Line("Preço", formatWholeReais(q.customerPrice), bold = true, big = true)
+            Line("Sinal", formatWholeReais(q.deposit))
+            Line("Restante", formatWholeReais(q.remainder))
+            StitchRow(Modifier.padding(vertical = Space.xs))
+            SectionTitle("Cálculo interno")
             Line("Mão de obra", formatReais(q.labour))
             Line("Materiais", formatReais(q.materials))
             Line("Preço base", formatReais(q.base))
             Line("Taxa de personalizado", formatReais(q.customFee))
             if (q.discount.signum() > 0) Line("Desconto", "− " + formatReais(q.discount))
             Line("Valor exato", formatReais(q.exactTotal), bold = true)
-            HorizontalDivider()
-            Text("Para a cliente", style = MaterialTheme.typography.titleMedium)
-            if (q.discount.signum() > 0) Line("Desconto", "− " + formatReais(q.discount))
-            Line("Preço", formatWholeReais(q.customerPrice), bold = true)
-            Line("Sinal", formatWholeReais(q.deposit))
-            Line("Restante", formatWholeReais(q.remainder))
         }
     }
 }
 
 @Composable
-private fun Line(label: String, value: String, bold: Boolean = false) {
+private fun Line(label: String, value: String, bold: Boolean = false, big: Boolean = false) {
     val weight = if (bold) FontWeight.Bold else FontWeight.Normal
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(label, fontWeight = weight)
-        Text(value, fontWeight = weight)
+    val style = if (big) MaterialTheme.typography.titleLarge else MaterialTheme.typography.bodyLarge
+    val color = if (big) Palette.oliveDark else if (bold) Palette.choc else Palette.body
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically) {
+        Text(label, fontWeight = weight, color = color, style = if (big) style else MaterialTheme.typography.bodyLarge)
+        Text(value, fontWeight = weight, color = color, style = style)
     }
 }

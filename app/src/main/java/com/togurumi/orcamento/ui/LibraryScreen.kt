@@ -8,7 +8,14 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -38,12 +45,17 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.FloatingActionButtonDefaults
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
@@ -51,8 +63,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -77,16 +87,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 import com.togurumi.orcamento.TogurumiApplication
 import com.togurumi.orcamento.library.CATEGORIES
 import com.togurumi.orcamento.library.Recipe
@@ -96,6 +108,11 @@ import com.togurumi.orcamento.library.RecipeStore
 import com.togurumi.orcamento.library.categoriesOf
 import com.togurumi.orcamento.library.filterRecipes
 import com.togurumi.orcamento.pattern.PatternParser
+import com.togurumi.orcamento.ui.theme.LocalMotion
+import com.togurumi.orcamento.ui.theme.Palette
+import com.togurumi.orcamento.ui.theme.Shape
+import com.togurumi.orcamento.ui.theme.Size
+import com.togurumi.orcamento.ui.theme.Space
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -137,25 +154,53 @@ fun LibraryScreen() {
     }
     val editing = editingId
     val open = openId
-    when {
-        editing != null -> RecipeForm(
-            id = editing,
-            onSaved = { saved -> editingId = null; openId = saved },
-            onCancel = { editingId = null },
-        )
-        open != null -> RecipeDetail(
-            open,
-            onBack = { openId = null },
-            onEdit = { editingId = open },
-            onDeleted = { deleted = open; openId = null },
-        )
-        else -> RecipeList(
-            all, filters, scroll, returnTo, returnIndex, deleted,
-            onReturned = { returnTo = null; deleted = null },
-            onOpen = { id, index -> returnTo = id; returnIndex = index; openId = id },
-            onAdd = { editingId = NEW },
-        )
+    val level = when {
+        editing != null -> Level.Form(editing)
+        open != null -> Level.Detail(open)
+        else -> Level.List
     }
+    val motion = LocalMotion.current
+    // Going deeper slides in from the end; going back slides in from the start.
+    Swap(
+        target = level,
+        key = { it.key },
+        label = "library",
+        transition = {
+            val forward = targetState.depth > initialState.depth
+            val from = { width: Int -> if (forward) width / 8 else -width / 8 }
+            (fadeIn(motion.standard()) + slideInHorizontally(motion.standard(), from)) togetherWith
+                (fadeOut(motion.quick()) + slideOutHorizontally(motion.quick()) { -from(it) })
+        },
+    ) { shown, settled ->
+        when (shown) {
+            is Level.Form -> RecipeForm(
+                id = shown.id,
+                onSaved = { saved -> editingId = null; openId = saved },
+                onCancel = { editingId = null },
+            )
+            is Level.Detail -> RecipeDetail(
+                shown.id,
+                onBack = { openId = null },
+                onEdit = { editingId = shown.id },
+                onDeleted = { deleted = shown.id; openId = null },
+            )
+            Level.List -> RecipeList(
+                all, filters, scroll, returnTo, returnIndex, deleted,
+                // Focus goes back to a row only once the list has finished sliding in.
+                settled = settled,
+                onReturned = { returnTo = null; deleted = null },
+                onOpen = { id, index -> returnTo = id; returnIndex = index; openId = id },
+                onAdd = { editingId = NEW },
+            )
+        }
+    }
+}
+
+/** The three levels of the library, from the list down to the form. */
+private sealed class Level(val depth: Int, val key: String) {
+    data object List : Level(0, "list")
+    data class Detail(val id: Long) : Level(1, "detail-$id")
+    data class Form(val id: Long) : Level(2, "form-$id")
 }
 
 /** What the list is narrowed to. Kept above the list so it is still there after a recipe is opened and closed. */
@@ -180,12 +225,14 @@ private fun RecipeList(
     returnTo: Long?,
     returnIndex: Int,
     deleted: Long?,
+    settled: Boolean,
     onReturned: () -> Unit,
     onOpen: (id: Long, index: Int) -> Unit,
     onAdd: () -> Unit,
 ) {
     val dao = rememberRecipeDao()
     val scope = rememberCoroutineScope()
+    val motion = LocalMotion.current
     val categories = categoriesOf(all.orEmpty())
     // A category whose last recipe was deleted or renamed is no longer offered, so it no longer filters.
     LaunchedEffect(all) { if (all != null && filters.category !in categories) filters.category = null }
@@ -203,44 +250,55 @@ private fun RecipeList(
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             Column(
-                Modifier.padding(start = 24.dp, end = 24.dp, top = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                Modifier.padding(top = Space.m),
+                verticalArrangement = Arrangement.spacedBy(Space.s),
             ) {
-                OutlinedTextField(
+                TogurumiField(
+                    label = "Buscar por nome ou designer",
                     value = filters.query,
-                    onValueChange = { filters.query = it },
-                    label = { Text("Buscar por nome ou designer") },
+                    onChange = { filters.query = it },
+                    // decorative: the field's label says what it searches.
                     leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = Space.m),
                 )
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    FilterChip(
+                // The chips run to the screen's edge, so a half-shown chip reads as "more this way".
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = Space.m),
+                    horizontalArrangement = Arrangement.spacedBy(Space.xs),
+                ) {
+                    Chip(
+                        "Favoritas",
                         selected = filters.favoritesOnly,
                         onClick = { filters.favoritesOnly = !filters.favoritesOnly },
-                        label = { Text("Favoritas") },
+                        // decorative: the chip's label says it.
+                        leading = { Icon(Icons.Filled.Favorite, contentDescription = null, tint = Palette.brick, modifier = Modifier.size(Size.iconSmall)) },
                     )
                     categories.forEach { c ->
-                        FilterChip(
+                        Chip(
+                            c,
                             selected = filters.category == c,
                             onClick = { filters.category = if (filters.category == c) null else c },
-                            label = { Text(c) },
+                            leading = { Text(categoryEmoji(c)) },
                         )
                     }
                 }
             }
             when {
                 recipes == null -> Unit
-                recipes.isEmpty() -> Text(
-                    if (all.isNullOrEmpty()) "Nenhuma receita ainda" else "Nada encontrado",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(24.dp),
-                )
+                recipes.isEmpty() -> if (all.isNullOrEmpty()) {
+                    EmptyState(BunnyWithYarn, "Coelhinho de crochê sentado ao lado de um novelo", "Nenhuma receita ainda")
+                } else {
+                    EmptyState(PeekingCat, "Gatinho espiando atrás de um novelo", "Nada encontrado")
+                }
                 // The end of the list leaves room for the add button, so the last row's heart can be reached.
-                else -> LazyColumn(Modifier.fillMaxSize(), state = scroll, contentPadding = PaddingValues(bottom = FAB_CLEARANCE)) {
+                else -> LazyColumn(
+                    Modifier.fillMaxSize(),
+                    state = scroll,
+                    contentPadding = PaddingValues(top = Space.xs, bottom = Size.fabClearance),
+                ) {
                     itemsIndexed(recipes, key = { _, it -> it.id }) { index, recipe ->
                         val focus = remember { FocusRequester() }
-                        val target = recipe.id == focusId
+                        val target = recipe.id == focusId && settled
                         LaunchedEffect(target) {
                             if (target) {
                                 focus.requestFocus()
@@ -248,28 +306,68 @@ private fun RecipeList(
                             }
                         }
                         ListItem(
-                            headlineContent = { Text(recipe.name) },
-                            supportingContent = recipe.category.takeIf { it.isNotBlank() }?.let { { Text(it) } },
-                            leadingContent = { RecipePhoto(recipe.photo, Modifier.size(56.dp), 56.dp) },
+                            headlineContent = { Text(recipe.name, fontWeight = FontWeight.SemiBold) },
+                            supportingContent = recipe.category.takeIf { it.isNotBlank() }?.let {
+                                { Text("${categoryEmoji(it)}\u00A0${it.trim()}", color = Palette.body) }
+                            },
+                            // decorative: the recipe's name is right beside it.
+                            leadingContent = { RecipePhoto(recipe.photo, null, Modifier.size(Size.thumb), Size.thumb) },
                             trailingContent = {
                                 FavoriteAction(recipe.favorite) { scope.launch { dao.setFavorite(recipe.id, !recipe.favorite) } }
                             },
-                            modifier = Modifier.focusRequester(focus).clickable { onOpen(recipe.id, index) }.padding(horizontal = 12.dp),
+                            colors = ListItemDefaults.colors(containerColor = Palette.none, headlineColor = Palette.choc),
+                            modifier = Modifier
+                                .animateItem(
+                                    fadeInSpec = motion.standard(),
+                                    placementSpec = motion.placement(),
+                                    fadeOutSpec = motion.quick(),
+                                )
+                                .focusRequester(focus)
+                                .clickable { onOpen(recipe.id, index) }
+                                .padding(horizontal = Space.xs),
                         )
                     }
                 }
             }
         }
-        Box(Modifier.align(Alignment.BottomEnd).padding(24.dp)) {
+        Box(Modifier.align(Alignment.BottomEnd).padding(Space.m)) {
             Tooltip("Nova receita") {
-                FloatingActionButton(onClick = onAdd) { Icon(Icons.Filled.Add, contentDescription = "Nova receita") }
+                val press = remember { MutableInteractionSource() }
+                FloatingActionButton(
+                    onClick = onAdd,
+                    containerColor = Palette.olive,
+                    contentColor = Palette.onOlive,
+                    shape = Shape.medium,
+                    elevation = FloatingActionButtonDefaults.loweredElevation(),
+                    interactionSource = press,
+                    modifier = Modifier.pressScale(press),
+                ) { Icon(Icons.Filled.Add, contentDescription = "Nova receita") }
             }
         }
     }
 }
 
-/** The add button (56) with its margin (24) and a gap (24) above it. */
-private val FAB_CLEARANCE = 104.dp
+/** A filter chip on paper-white, olive when chosen, with no outline. */
+@Composable
+private fun Chip(label: String, selected: Boolean, onClick: () -> Unit, enabled: Boolean = true, leading: @Composable () -> Unit) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        enabled = enabled,
+        label = { Text(label) },
+        leadingIcon = leading,
+        shape = Shape.pill,
+        border = null,
+        colors = FilterChipDefaults.filterChipColors(
+            containerColor = Palette.card,
+            labelColor = Palette.choc2,
+            selectedContainerColor = Palette.olive,
+            selectedLabelColor = Palette.onOlive,
+            selectedLeadingIconColor = Palette.onOlive,
+            disabledContainerColor = Palette.cream2,
+        ),
+    )
+}
 
 @Composable
 private fun RecipeDetail(id: Long, onBack: () -> Unit, onEdit: () -> Unit, onDeleted: () -> Unit) {
@@ -277,66 +375,83 @@ private fun RecipeDetail(id: Long, onBack: () -> Unit, onEdit: () -> Unit, onDel
     val store = rememberStore()
     val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
+    val toast = LocalToast.current
     val recipe by remember(id) { dao.byId(id) }.collectAsState(initial = null)
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     val r = recipe ?: return
     val pattern = remember(r.pattern) { if (r.pattern.isBlank()) null else PatternParser.parse(r.pattern) }
 
-    Column(
-        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+    // Back, edit and delete stay in reach while the recipe scrolls under them.
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(start = Space.m, end = Space.m, top = Space.m), verticalAlignment = Alignment.CenterVertically) {
             IconAction(Icons.AutoMirrored.Filled.ArrowBack, "Voltar", onBack)
             Spacer(Modifier.weight(1f))
             IconAction(Icons.Filled.Edit, "Editar receita", onEdit)
             IconAction(Icons.Filled.Delete, "Apagar receita", onClick = { confirmDelete = true })
         }
-        // The reading order of the maker's standard format.
-        if (r.photo != null) RecipePhoto(r.photo, Modifier.fillMaxWidth().height(240.dp), 480.dp)
-        Text(r.name, style = MaterialTheme.typography.headlineSmall)
-        if (r.designer.isNotBlank()) Text("Designer: ${r.designer}")
-        if (r.link.isNotBlank()) {
-            Text(
-                "Post original",
-                color = MaterialTheme.colorScheme.primary,
-                textDecoration = TextDecoration.Underline,
-                // Alvo de toque de 48 dp e papel de botão, como os outros controles da tela.
-                modifier = Modifier
-                    .clickable(role = Role.Button) { runCatching { uriHandler.openUri(r.link) } }
-                    .heightIn(min = 48.dp)
-                    .wrapContentHeight(),
-            )
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(Space.m),
+            verticalArrangement = Arrangement.spacedBy(Space.s),
+        ) {
+            // The reading order of the maker's standard format.
+            if (r.photo != null) {
+                RecipePhoto(r.photo, "Foto da peça", Modifier.fillMaxWidth().height(Size.photo), Size.photoDecode, Shape.large)
+            }
+            Text(r.name, style = MaterialTheme.typography.headlineSmall, color = Palette.choc)
+            if (r.designer.isNotBlank()) Text("Designer: ${r.designer}", color = Palette.body)
+            if (r.link.isNotBlank()) {
+                Text(
+                    "Post original",
+                    color = Palette.olive,
+                    fontWeight = FontWeight.SemiBold,
+                    textDecoration = TextDecoration.Underline,
+                    // Alvo de toque de 48 dp e papel de botão, como os outros controles da tela.
+                    modifier = Modifier
+                        .clickable(role = Role.Button) { runCatching { uriHandler.openUri(r.link) } }
+                        .heightIn(min = Size.touch)
+                        .wrapContentHeight(),
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
+                Text(categoryEmoji(r.category))
+                Text(r.category.ifBlank { "Sem categoria" }, Modifier.weight(1f), color = Palette.choc2)
+                FavoriteAction(r.favorite) { scope.launch { dao.setFavorite(r.id, !r.favorite) } }
+            }
+            StitchRow()
+            Section("Materiais", r.materials)
+            Section("Tamanho final", r.finalSize)
+            Section("Abreviações", r.abbreviations)
+            pattern?.let {
+                SectionTitle("Partes e carreiras")
+                Summary(it)
+                it.parts.forEach { part -> Part(part, reading = true) }
+            }
+            Section("Montagem", r.assembly)
+            Section("Observações", r.notes)
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(r.category.ifBlank { "Sem categoria" }, Modifier.weight(1f))
-            FavoriteAction(r.favorite) { scope.launch { dao.setFavorite(r.id, !r.favorite) } }
-        }
-        Section("Materiais", r.materials)
-        Section("Tamanho final", r.finalSize)
-        Section("Abreviações", r.abbreviations)
-        pattern?.let {
-            Text("Partes e carreiras", style = MaterialTheme.typography.titleMedium)
-            Summary(it)
-            it.parts.forEach { part -> Part(part, reading = true) }
-        }
-        Section("Montagem", r.assembly)
-        Section("Observações", r.notes)
     }
 
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
+            containerColor = Palette.card,
+            titleContentColor = Palette.choc,
+            textContentColor = Palette.body,
+            shape = Shape.large,
             title = { Text("Apagar receita?") },
             text = { Text("\"${r.name}\" sai da biblioteca, com a foto.") },
             confirmButton = {
-                TextButton(onClick = {
-                    confirmDelete = false
-                    scope.launch {
-                        store.delete(r)
-                        onDeleted()
-                    }
-                }) { Text("Apagar") }
+                TextButton(
+                    onClick = {
+                        confirmDelete = false
+                        scope.launch {
+                            store.delete(r)
+                            onDeleted()
+                            toast("Receita apagada 🍂")
+                        }
+                    },
+                    colors = ButtonDefaults.textButtonColors(contentColor = Palette.error),
+                ) { Text("Apagar") }
             },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancelar") } },
         )
@@ -346,8 +461,10 @@ private fun RecipeDetail(id: Long, onBack: () -> Unit, onEdit: () -> Unit, onDel
 @Composable
 private fun Section(title: String, body: String) {
     if (body.isBlank()) return
-    Text(title, style = MaterialTheme.typography.titleMedium)
-    Text(body)
+    Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+        SectionTitle(title)
+        Text(body, color = Palette.body)
+    }
 }
 
 /** Keeps the form across rotation. */
@@ -379,6 +496,7 @@ private fun RecipeForm(id: Long, onSaved: (Long) -> Unit, onCancel: () -> Unit) 
 @Composable
 private fun RecipeFields(original: Recipe, store: RecipeStore, onSaved: (Long) -> Unit, onCancel: () -> Unit) {
     val scope = rememberCoroutineScope()
+    val toast = LocalToast.current
     var draft by rememberSaveable(stateSaver = recipeSaver) { mutableStateOf(original) }
     // Set in the same tap or callback that starts the work, so nothing can slip in before the screen redraws:
     // no second save, and no save or second pick while a picked photo is still being copied.
@@ -409,6 +527,7 @@ private fun RecipeFields(original: Recipe, store: RecipeStore, onSaved: (Long) -
         scope.launch {
             try {
                 onSaved(store.save(snapshot))
+                toast("Receita salva 🧶")
             } catch (e: PhotoUnavailable) {
                 draft = draft.copy(photo = store.savedPhoto(snapshot))
                 problem = "A foto escolhida não está mais no aparelho. Escolha de novo, ou salve com a foto anterior."
@@ -423,26 +542,44 @@ private fun RecipeFields(original: Recipe, store: RecipeStore, onSaved: (Long) -
 
     // Salvar stays in reach while the long form scrolls under it.
     Column(Modifier.fillMaxWidth().imePadding()) {
-        Row(Modifier.padding(start = 24.dp, end = 24.dp, top = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(start = Space.m, end = Space.m, top = Space.m), verticalAlignment = Alignment.CenterVertically) {
             IconAction(Icons.AutoMirrored.Filled.ArrowBack, "Cancelar", enabled = !saving, onClick = cancel)
             Spacer(Modifier.weight(1f))
-            Button(enabled = draft.name.isNotBlank() && !saving && !copying, onClick = save) { Text("Salvar") }
+            val press = remember { MutableInteractionSource() }
+            Button(
+                enabled = draft.name.isNotBlank() && !saving && !copying,
+                onClick = save,
+                colors = ButtonDefaults.buttonColors(containerColor = Palette.olive, contentColor = Palette.onOlive),
+                interactionSource = press,
+                modifier = Modifier.pressScale(press),
+            ) { Text("Salvar") }
         }
         Column(
-            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(Space.m),
+            verticalArrangement = Arrangement.spacedBy(Space.s),
         ) {
-            problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                RecipePhoto(draft.photo, Modifier.size(96.dp), 96.dp)
-                OutlinedButton(
+            problem?.let {
+                Paper(color = Palette.errorSoft, contentColor = Palette.error, padding = Space.s) { Text(it, fontWeight = FontWeight.SemiBold) }
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(Space.s),
+                verticalArrangement = Arrangement.spacedBy(Space.xs),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                RecipePhoto(draft.photo, "Foto da peça", Modifier.size(Size.photoPick), Size.photoPick)
+                FilledTonalButton(
                     enabled = !saving && !copying,
                     onClick = { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                    colors = ButtonDefaults.filledTonalButtonColors(containerColor = Palette.oliveSoft, contentColor = Palette.oliveDark),
                 ) {
                     Text(if (draft.photo == null) "Escolher foto" else "Trocar foto")
                 }
                 if (draft.photo != null) {
-                    TextButton(enabled = !saving && !copying, onClick = { draft = draft.copy(photo = null) }) {
+                    TextButton(
+                        enabled = !saving && !copying,
+                        onClick = { draft = draft.copy(photo = null) },
+                        colors = ButtonDefaults.textButtonColors(contentColor = Palette.choc2),
+                    ) {
                         Text("Remover foto")
                     }
                 }
@@ -465,15 +602,16 @@ private fun RecipeFields(original: Recipe, store: RecipeStore, onSaved: (Long) -
 /** One of the maker's categories, or none. A category [saved] before the list was fixed is offered too, so editing never loses it. */
 @Composable
 private fun CategoryChoice(selected: String, saved: String, enabled: Boolean, onChange: (String) -> Unit) {
-    Column {
-        Text("Categoria", style = MaterialTheme.typography.titleMedium)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+        SectionTitle("Categoria")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.xs), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
             (CATEGORIES + saved).filter { it.isNotEmpty() }.distinct().forEach { c ->
-                FilterChip(
+                Chip(
+                    c,
                     selected = selected == c,
                     onClick = { onChange(if (selected == c) "" else c) },
                     enabled = enabled,
-                    label = { Text(c) },
+                    leading = { Text(categoryEmoji(c)) },
                 )
             }
         }
@@ -482,30 +620,48 @@ private fun CategoryChoice(selected: String, saved: String, enabled: Boolean, on
 
 @Composable
 private fun Field(label: String, value: String, enabled: Boolean, multiline: Boolean = false, onChange: (String) -> Unit) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onChange,
-        label = { Text(label) },
-        enabled = enabled,
-        singleLine = !multiline,
-        minLines = if (multiline) 3 else 1,
-        modifier = Modifier.fillMaxWidth(),
-    )
+    TogurumiField(label, value, onChange, Modifier.fillMaxWidth(), enabled = enabled, multiline = multiline)
 }
 
+/** The heart: brick when chosen, and it gives a little hop when tapped. */
 @Composable
 private fun FavoriteAction(favorite: Boolean, onToggle: () -> Unit) {
+    val motion = LocalMotion.current
+    val pop = remember { Animatable(1f) }
+    var seen by remember { mutableStateOf(favorite) }
+    LaunchedEffect(favorite) {
+        if (favorite != seen) {
+            seen = favorite
+            if (favorite) {
+                pop.animateTo(motion.popScale, motion.quick())
+                pop.animateTo(1f, motion.quick())
+            }
+        }
+    }
     IconAction(
         if (favorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
         if (favorite) "Tirar das favoritas" else "Marcar como favorita",
         onToggle,
+        tint = if (favorite) Palette.brick else Palette.body,
+        modifier = Modifier.graphicsLayer { scaleX = pop.value; scaleY = pop.value },
     )
 }
 
 /** An icon button with its name for screen readers and as a tooltip. */
 @Composable
-internal fun IconAction(icon: ImageVector, label: String, onClick: () -> Unit, enabled: Boolean = true) {
-    Tooltip(label) { IconButton(onClick = onClick, enabled = enabled) { Icon(icon, contentDescription = label) } }
+internal fun IconAction(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    tint: Color = Palette.choc2,
+    modifier: Modifier = Modifier,
+) {
+    Tooltip(label) {
+        IconButton(onClick = onClick, enabled = enabled, colors = IconButtonDefaults.iconButtonColors(contentColor = tint)) {
+            Icon(icon, contentDescription = label, modifier = modifier)
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -519,22 +675,30 @@ private fun Tooltip(label: String, content: @Composable () -> Unit) {
     )
 }
 
-/** The piece's photo, decoded at about [target] wide, or a placeholder when there is none. */
+/** The piece's photo, decoded at about [target] wide, or a little bear when there is none. */
 @Composable
-private fun RecipePhoto(name: String?, modifier: Modifier, target: Dp) {
+private fun RecipePhoto(
+    name: String?,
+    description: String?,
+    modifier: Modifier,
+    target: Dp,
+    shape: androidx.compose.ui.graphics.Shape = Shape.medium,
+) {
     val store = rememberStore()
     val targetPx = with(androidx.compose.ui.platform.LocalDensity.current) { target.roundToPx() }
     val bitmap by produceState<ImageBitmap?>(null, name) {
         value = name?.let { withContext(Dispatchers.IO) { decodeSampled(store.photoFile(it), targetPx) } }
     }
-    val shape = RoundedCornerShape(12.dp)
     val image = bitmap
     if (image != null) {
-        Image(image, contentDescription = null, contentScale = ContentScale.Crop, modifier = modifier.clip(shape))
+        Image(image, contentDescription = description, contentScale = ContentScale.Crop, modifier = modifier.clip(shape))
     } else {
-        Box(modifier, contentAlignment = Alignment.Center) {
-            Icon(Icons.Filled.Face, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+        Image(
+            BearFace,
+            contentDescription = description?.let { "Sem foto" },
+            contentScale = ContentScale.Crop,
+            modifier = modifier.clip(shape),
+        )
     }
 }
 

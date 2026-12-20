@@ -1,156 +1,103 @@
 ---
-version: alpha
+version: beta
 name: Togurumi
-description: Android app for quoting amigurumi orders and checking stitch counts in a pasted pattern. Material 3 baseline theme, light only.
+description: Android app for quoting amigurumi orders, checking stitch counts in a pasted pattern and keeping a recipe library. Warm atelier look taken from the Togurumi shop: cream paper, chocolate ink, olive actions, brick hearts. Light only.
 colors:
-  primary: "#6750A4"
-  on-primary: "#FFFFFF"
-  secondary-container: "#E8DEF8"
-  on-secondary-container: "#1D192B"
-  surface: "#FEF7FF"
-  on-surface: "#1D1B20"
-  on-surface-variant: "#49454F"
-  surface-container: "#F3EDF7"
-  surface-container-highest: "#E6E0E9"
-  error: "#B3261E"
-  error-container: "#F9DEDC"
-  on-error-container: "#410E0B"
+  primary: "#5f6b3a"
+  olive-dark: "#4f5b33"
+  olive-soft: "#e7e8d3"
+  on-olive: "#fbf6ec"
+  cream: "#faf4ea"
+  cream-2: "#f3e9da"
+  card: "#fffcf7"
+  choc: "#5b3a22"
+  choc-2: "#7a5a40"
+  body: "#6a5545"
+  leaf: "#8f9a62"
+  brick: "#c4642c"
+  line: "#e6d8c4"
+  line-strong: "#c9b293"
+  gold: "#b48a5a"
+  error: "#922c39"
+  error-soft: "cream-2 with 12 % of error"
 typography:
-  title-medium:
-    fontFamily: Roboto
-    fontSize: 16px
-    fontWeight: 500
-    lineHeight: 24px
-  body-large:
-    fontFamily: Roboto
+  title-large:
+    fontFamily: Fraunces (SOFT 100)
+    fontSize: 28px
+    fontWeight: 600
+    lineHeight: 36px
+  title:
+    fontFamily: Fraunces (SOFT 100)
+    fontSize: 20px
+    fontWeight: 600
+    lineHeight: 28px
+  body:
+    fontFamily: Nunito Sans
     fontSize: 16px
     fontWeight: 400
     lineHeight: 24px
-  body-small:
-    fontFamily: Roboto
-    fontSize: 12px
+  small:
+    fontFamily: Nunito Sans
+    fontSize: 14px
     fontWeight: 400
-    lineHeight: 16px
-  label-medium:
-    fontFamily: Roboto
-    fontSize: 12px
-    fontWeight: 500
-    lineHeight: 16px
+    lineHeight: 20px
+  label:
+    fontFamily: Nunito Sans
+    fontSize: 14px
+    fontWeight: 700
+    lineHeight: 20px
 rounded:
-  xs: 4px
-  md: 12px
-  full: 9999px
+  small: 8px
+  medium: 16px
+  large: 24px
+  pill: 9999px
 spacing:
-  sm: 12px
-  md: 24px
-components:
-  screen:
-    backgroundColor: "{colors.surface}"
-    textColor: "{colors.on-surface}"
-    typography: "{typography.body-large}"
-    padding: 24px
-  card:
-    backgroundColor: "{colors.surface-container-highest}"
-    textColor: "{colors.on-surface}"
-    rounded: "{rounded.md}"
-    padding: 24px
-  card-round:
-    backgroundColor: "{colors.surface-container-highest}"
-    textColor: "{colors.on-surface}"
-    rounded: "{rounded.md}"
-    padding: 12px
-  card-round-flagged:
-    backgroundColor: "{colors.error-container}"
-    textColor: "{colors.on-error-container}"
-    rounded: "{rounded.md}"
-    padding: 12px
-  text-warning:
-    backgroundColor: "{colors.surface}"
-    textColor: "{colors.error}"
-    typography: "{typography.body-large}"
-  text-secondary:
-    backgroundColor: "{colors.surface}"
-    textColor: "{colors.on-surface-variant}"
-    typography: "{typography.body-small}"
-  section-title:
-    backgroundColor: "{colors.surface}"
-    textColor: "{colors.on-surface}"
-    typography: "{typography.title-medium}"
-  text-field:
-    backgroundColor: "{colors.surface}"
-    textColor: "{colors.on-surface}"
-    rounded: "{rounded.xs}"
-  button-outlined:
-    backgroundColor: "{colors.surface}"
-    textColor: "{colors.primary}"
-    rounded: "{rounded.full}"
-    height: 40px
-  button-filled:
-    backgroundColor: "{colors.primary}"
-    textColor: "{colors.on-primary}"
-    rounded: "{rounded.full}"
-    height: 40px
-  navigation-bar:
-    backgroundColor: "{colors.surface-container}"
-    textColor: "{colors.on-surface-variant}"
-    typography: "{typography.label-medium}"
-    height: 80px
-  navigation-indicator:
-    backgroundColor: "{colors.secondary-container}"
-    textColor: "{colors.on-secondary-container}"
-    rounded: "{rounded.full}"
-    width: 64px
-    height: 32px
+  xs: 8px
+  s: 16px
+  m: 24px
+  l: 32px
+  xl: 48px
+motion:
+  easing: cubic-bezier(0.22, 1, 0.36, 1)
+  quick: 160ms
+  standard: 280ms
 ---
 
 ## Overview
 
-A small working tool for one maker: plain Material 3, no brand layer. The screens are forms and lists of counts, so the design stays quiet and lets warnings carry the colour.
+A working tool for one maker that should be a pleasure to open. Everything that sets the look lives in one file, `ui/theme/Theme.kt`: the palette, the two type families, the spacing, sizes and corners, and the motion. No other file writes a colour, a dp value, a font size or an animation timing; `LookRulesTest` fails the build if one does.
 
 ## Colors
 
-The app uses the Material 3 baseline light scheme as Compose ships it (`MaterialTheme()` with no custom scheme, no dynamic colour, no dark theme).
+The palette is the shop site's. Screens sit on cream; cards are parchment (cream-2) with no outline and no shadow; text fields are paper-white (card). Olive marks the main actions and the chosen chip; brick marks a favourite heart. Text uses chocolate for titles and values and brown (body) for the rest; every text colour meets WCAG AA (4.5:1) on every ground it sits on. Gold and leaf are only for drawings and ornaments, never for text.
 
-- **Primary (#6750A4):** buttons and focused fields.
-- **Surface containers (#F3EDF7, #E6E0E9):** the bottom bar and cards.
-- **Error (#B3261E) and error container (#F9DEDC):** anything the maker must check. A round that needs review is an error-container card; summary warnings and unread lines are error text.
+Anything the maker must check uses the error red on the error-soft ground, always with bold as well, never colour alone. The launcher icon cannot read Kotlin, so its colours are copied into `res/values/colors.xml`, and a test keeps them equal to the palette.
 
 ## Typography
 
-Roboto through the Material 3 type scale. Values are in dp/sp, written here as px at 1x.
-
-- **Title medium:** section and part titles.
-- **Body large:** the default for text and values. A bold weight marks totals and flagged rounds.
-- **Body small:** the original pattern line under a flagged round.
+Fraunces, softened, for titles (28 and 20 sp). Nunito Sans for everything else (16 and 14 sp). Those four sizes are the only ones. Both fonts are bundled (SIL Open Font License, texts in `assets/licenses`). The bottom bar's labels grow with the phone's font setting up to 130 %, so a word never breaks in two; all other text grows freely and wraps.
 
 ## Layout
 
-- Phones first, one column. Every screen scrolls vertically, with 24 px insets and 12 px between items. Cards use 24 px insets; round cards use 12 px.
-- Navigation is a Material 3 NavigationBar with three destinations, Orçamento, Receita and Biblioteca, each with an icon and a label. The bar names the screen, so screens carry no repeated headline.
-- Each destination keeps its own state (typed values, pasted pattern, open recipe, half-filled form) while another is shown and across rotation.
-- The pattern screen reads top to bottom: the paste field, then a summary card (whole-piece total and what to check), then each part with its round cards and unread lines in the order they were pasted, and the part total.
-- Biblioteca has three levels inside one destination, with system back going up a level:
-  - The list: a search field, a scrolling row of filter chips (Favoritas, then each category), then list items with a 56 px photo, the name, the category and a favourite toggle, in Portuguese alphabetical order. A floating action button at the bottom end adds a recipe; the list ends with 104 px of space (button, margin and a 24 px gap) so the last row clears it. Search, filters and scroll stay as they were after a recipe is opened and closed, and focus returns to the row that was opened (or, if it was deleted, the row now in its place, scrolled into view).
-  - The open recipe, in the maker's reading order: photo, name, designer, link to the original post, category with the favourite toggle, materials, final size, abbreviations, parts and rounds (the same cards as the pattern screen, each showing its own instruction, with unread lines in place), assembly, notes. Back, edit and delete are icon buttons at the top; delete asks first in a dialog.
-  - The form: the same fields in the same order, the category picked from wrapping filter chips (the seven fixed ones, plus an older free-text one if the recipe has it), a photo picked from the gallery and copied into the app, and Salvar pinned at the top while the fields scroll under it, enabled once the piece has a name. While a save runs, every field and action in the form is disabled; while a picked photo is being copied, Salvar and the photo buttons are.
-- Every icon button has a label for screen readers and the same label as a tooltip.
-- The keyboard pushes content up (IME padding) so the active field stays visible.
+- Phones first, one column. Every padding, gap and size is a multiple of 8 dp. Screens have 24 dp insets on all four sides, gaps are 16 dp, cards use 24 dp insets (round cards 16 dp).
+- Navigation is a bottom bar with three destinations, Orçamento, Receita and Biblioteca, each with a drawn icon (a price tag with a heart, a ball of yarn with a hook, a little bunny) and a label. The bar names the screen, so screens carry no repeated headline.
+- Each destination keeps its own state while another is shown and across rotation.
+- Orçamento: the fields, then each material named "Material N" with its own Remover, then the quote. "Para a cliente" (price, deposit, remainder) comes first, then a stitch ornament, then "Cálculo interno". A value that is not a number is marked on its own field as well as in the message. Before anything is typed, a bear with a coin and one kind line.
+- Receita: the paste field, then a summary card (olive when all is read and right, pink when something needs checking), then each part with its round cards and unread lines in the order they were pasted. Wrong counts are pink cards; lines the reader could not read are parchment cards with red bold text. Before anything is pasted, a ball of yarn with a hook and one kind line.
+- Biblioteca has three levels, with system back going up a level:
+  - The list: a search field, a scrolling row of chips (Favoritas, then each category with its emoji) that runs to the screen's edge, then rows with a 56 dp photo (a soft bear when there is none), the name, the category with its emoji and a heart. An empty library shows a bunny with a ball of yarn and "Nenhuma receita ainda"; a search with no results shows a peeking cat and "Nada encontrado". The add button sits at the bottom end; the list ends with 104 dp of space so the last row clears it.
+  - The open recipe: back, edit and delete stay pinned at the top while the recipe scrolls; then photo, name, designer, link to the original post, category with the heart, a stitch ornament, and the sections in the maker's reading order.
+  - The form: Salvar pinned at the top; the fields, the photo and the category chips under it.
+- Every icon button has a label for screen readers and the same label as a tooltip. Drawings that carry meaning have a description; decorative ones sit beside text that says the same, and are marked as decorative in the code.
+- Every tap target is at least 48 dp each way.
 
-## Elevation & Depth
+## Motion
 
-Flat: cards are tonal (filled containers) with no shadow.
-
-## Shapes
-
-Cards round at 12 px, text fields at 4 px, buttons and the navigation indicator are fully rounded.
-
-## Components
-
-- **Round card:** the round label and the pattern's own total on one row, then worked stitches by type, then increases and decreases. A range of identical rounds shows one round as "Cada volta"; a range whose rounds differ shows the sum and names its first round.
-- **Flagged round card:** an error-container colour and a bold label, plus the pattern line and every reason in bold. Screen readers hear "Conferir", since they do not get the colour.
+One easing (the site's, a quick start that settles softly) and two durations, 160 ms for small things and 280 ms for screens and rows. Screens cross-fade with a slight grow; library levels slide in from the side they lead to; list rows fade and slide into place; buttons sink a little while pressed; a heart gives a little hop when chosen; short toasts ("Receita salva 🧶", "Receita apagada 🍂") rise at the bottom. When the phone's "remove animations" setting is on, screens swap at once and nothing moves.
 
 ## Do's and Don'ts
 
-- Do use colour and weight together for anything that needs checking, never colour alone.
+- Do take every colour, size and timing from the theme file.
+- Do use colour and weight together for anything that needs checking.
 - Do keep Portuguese interface text short, with each fact shown once per screen.
-- Don't add colours outside the scheme; a warning is always the error role.
+- Don't let decoration hide a number or slow a task: drawings appear only on empty screens.

@@ -1,4 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- The launcher icon cannot read the Kotlin theme, so its colours are copied here; a test keeps them equal to the theme's palette. -->
 <resources>
-    <color name="icon_background">#FFE7AC</color>
+    <color name="icon_background">#FAF4EA</color>
+    <color name="icon_yarn">#C4642C</color>
+    <color name="icon_wrap">#FAF4EA</color>
+    <color name="icon_hook">#5F6B3A</color>
+    <color name="icon_leaf">#8F9A62</color>
 </resources>
