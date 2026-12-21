@@ -12,6 +12,15 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Update
+import com.togurumi.orcamento.costing.CostingDao
+import com.togurumi.orcamento.costing.CostingRow
+import com.togurumi.orcamento.costing.ExtraRow
+import com.togurumi.orcamento.costing.MIGRATION_1_2
+import com.togurumi.orcamento.costing.PartSetupRow
+import com.togurumi.orcamento.costing.SampleRow
+import com.togurumi.orcamento.costing.SeedChenille
+import com.togurumi.orcamento.costing.SettingsRow
+import com.togurumi.orcamento.costing.YarnRow
 import kotlinx.coroutines.flow.Flow
 import java.text.Collator
 import java.text.Normalizer
@@ -69,13 +78,22 @@ interface RecipeDao {
     suspend fun delete(recipe: Recipe)
 }
 
-@Database(entities = [Recipe::class], version = 1, exportSchema = false)
+@Database(
+    entities = [Recipe::class, YarnRow::class, SampleRow::class, CostingRow::class, PartSetupRow::class, ExtraRow::class, SettingsRow::class],
+    version = 2,
+    exportSchema = true,
+)
 abstract class RecipeDatabase : RoomDatabase() {
     abstract fun recipes(): RecipeDao
 
+    abstract fun costing(): CostingDao
+
     companion object {
         fun open(context: Context): RecipeDatabase =
-            Room.databaseBuilder(context, RecipeDatabase::class.java, "togurumi.db").build()
+            Room.databaseBuilder(context, RecipeDatabase::class.java, "togurumi.db")
+                .addMigrations(MIGRATION_1_2)
+                .addCallback(SeedChenille)
+                .build()
     }
 }
 

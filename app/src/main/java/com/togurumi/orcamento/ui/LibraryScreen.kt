@@ -349,7 +349,7 @@ private fun RecipeList(
 
 /** A filter chip on paper-white, olive when chosen, with no outline. */
 @Composable
-private fun Chip(label: String, selected: Boolean, onClick: () -> Unit, enabled: Boolean = true, leading: @Composable () -> Unit) {
+internal fun Chip(label: String, selected: Boolean, onClick: () -> Unit, enabled: Boolean = true, leading: @Composable () -> Unit) {
     FilterChip(
         selected = selected,
         onClick = onClick,

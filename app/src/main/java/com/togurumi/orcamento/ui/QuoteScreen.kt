@@ -33,6 +33,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.platform.LocalContext
+import com.togurumi.orcamento.TogurumiApplication
+import com.togurumi.orcamento.estimate.Estimate
+import com.togurumi.orcamento.estimate.Filled
+import com.togurumi.orcamento.estimate.Source
+import com.togurumi.orcamento.estimate.formatDuration
+import com.togurumi.orcamento.estimate.formatGrams
+import com.togurumi.orcamento.estimate.quoteFill
 import com.togurumi.orcamento.pricing.MaterialItem
 import com.togurumi.orcamento.pricing.PricingSettings
 import com.togurumi.orcamento.pricing.Quote
@@ -45,29 +57,166 @@ import com.togurumi.orcamento.ui.theme.Palette
 import com.togurumi.orcamento.ui.theme.Space
 import java.math.BigDecimal
 
-private data class MaterialRow(val cost: String = "", val multiplier: String)
+/**
+ * One material line. [name] and the calc fields are set when a recipe filled the line, so the screen can say
+ * whether each number was calculated or typed over.
+ */
+private data class MaterialRow(
+    val cost: String = "",
+    val multiplier: String,
+    val name: String? = null,
+    val calcCost: String? = null,
+    val calcMultiplier: String? = null,
+)
 
 private val numberKeyboard = KeyboardOptions(keyboardType = KeyboardType.Decimal)
 
 /**
- * Keeps the material rows across rotation and activity recreation, as the row count, then cost, multiplier, cost, ...
+ * Keeps the material rows across rotation and activity recreation, as the row count, then five texts per row.
  * The count comes first because an empty saved list is restored as absent, which would bring the default row back.
  */
-private val rowsSaver = listSaver<SnapshotStateList<MaterialRow>, String>(
-    save = { rows -> listOf(rows.size.toString()) + rows.flatMap { listOf(it.cost, it.multiplier) } },
+private val rowsSaver = listSaver<SnapshotStateList<MaterialRow>, String?>(
+    save = { rows -> listOf<String?>(rows.size.toString()) + rows.flatMap { listOf(it.cost, it.multiplier, it.name, it.calcCost, it.calcMultiplier) } },
     restore = { saved ->
-        saved.drop(1).chunked(2) { MaterialRow(it[0], it[1]) }.take(saved[0].toInt()).toMutableStateList()
+        saved.drop(1).chunked(5) { MaterialRow(it[0]!!, it[1]!!, it[2], it[3], it[4]) }.take(saved[0]!!.toInt()).toMutableStateList()
     },
 )
 
+/** Where the quote tab is: the quote itself, choosing a recipe, one recipe's setup, or the atelier. */
+private enum class QuoteLevel(val depth: Int) { MAIN(0), PICK(1), SETUP(2), ATELIER(3) }
+
 @Composable
-fun QuoteScreen(settings: PricingSettings = PricingSettings()) {
-    val defaultMultiplier = settings.defaultMaterialMultiplier.toPlainString()
+fun QuoteScreen(settings: PricingSettings? = null) {
+    val costing = rememberCosting()
+    val app = LocalContext.current.applicationContext as TogurumiApplication
+    val saved by costing.settings.collectAsState(initial = null)
+    // A settings argument wins; otherwise the maker's saved settings, and the defaults until they load.
+    val effective = settings ?: saved?.pricing ?: PricingSettings()
+    val defaultMultiplier = effective.defaultMaterialMultiplier.toPlainString()
     var hours by rememberSaveable { mutableStateOf("") }
-    var rate by rememberSaveable { mutableStateOf(settings.hourlyRate.toPlainString()) }
+    var hoursCalc by rememberSaveable { mutableStateOf<String?>(null) }
+    var rate by rememberSaveable { mutableStateOf(effective.hourlyRate.toPlainString()) }
+    var rateTyped by rememberSaveable { mutableStateOf(false) }
     var discount by rememberSaveable { mutableStateOf("") }
     val rows = rememberSaveable(saver = rowsSaver) { mutableStateListOf(MaterialRow(multiplier = defaultMultiplier)) }
-    val started = hours.isNotBlank() || rows.any { it.cost.isNotBlank() }
+    // The recipe the numbers came from, by uid, with its name to show.
+    var appliedUid by rememberSaveable { mutableStateOf<String?>(null) }
+    var appliedName by rememberSaveable { mutableStateOf<String?>(null) }
+    var appliedSummary by rememberSaveable { mutableStateOf<String?>(null) }
+    var appliedTime by rememberSaveable { mutableStateOf<String?>(null) }
+    var level by rememberSaveable { mutableStateOf(QuoteLevel.MAIN) }
+    var setupUid by rememberSaveable { mutableStateOf<String?>(null) }
+    var atelier by rememberSaveable { mutableStateOf(listOf<String?>(AtelierPane.SAMPLES.name, null, null, null)) }
+    var atelierReturn by rememberSaveable { mutableStateOf(QuoteLevel.MAIN) }
+    val toast = LocalToast.current
+    val motion = LocalMotion.current
+
+    // Saved settings arrive a moment after the screen opens: they replace the defaults the maker has not touched.
+    LaunchedEffect(effective.hourlyRate) { if (!rateTyped) rate = effective.hourlyRate.toPlainString() }
+    LaunchedEffect(defaultMultiplier) {
+        rows.forEachIndexed { i, r -> if (r.name == null && r.cost.isBlank()) rows[i] = r.copy(multiplier = defaultMultiplier) }
+    }
+
+    fun openAtelier(start: AtelierStart) {
+        atelier = listOf(start.pane.name, start.stitch, start.yarnId?.toString(), start.editYarn?.toString())
+        atelierReturn = level
+        level = QuoteLevel.ATELIER
+    }
+
+    fun apply(uid: String, name: String, e: Estimate) {
+        val fill = quoteFill(e, effective.defaultMaterialMultiplier) ?: return
+        hours = fill.hours
+        hoursCalc = fill.hours
+        // Lines she typed by hand stay; the lines of an earlier recipe are replaced.
+        val typed = rows.filter { it.name == null && it.cost.isNotBlank() }
+        rows.clear()
+        rows.addAll(fill.materials.map { MaterialRow(it.cost, it.multiplier, it.name, it.cost, it.multiplier) })
+        rows.addAll(typed)
+        appliedUid = uid
+        appliedName = name
+        appliedSummary = "${formatDuration(e.totalSeconds)} · ${formatGrams(e.grams)} de fio"
+        appliedTime = formatDuration(e.totalSeconds)
+        level = QuoteLevel.MAIN
+        toast("Orçamento preenchido pela receita 🧶")
+    }
+
+    val recipes by remember { app.database.recipes().all() }.collectAsState(initial = emptyList())
+    val setupRecipe = recipes.firstOrNull { it.uid == setupUid }
+
+    Swap(
+        target = level,
+        key = { it },
+        label = "quote-level",
+        transition = {
+            val forward = targetState.depth > initialState.depth
+            val from = { width: Int -> if (forward) width / 8 else -width / 8 }
+            (fadeIn(motion.standard()) + slideInHorizontally(motion.standard(), from)) togetherWith
+                (fadeOut(motion.quick()) + slideOutHorizontally(motion.quick()) { -from(it) })
+        },
+    ) { shown, _ ->
+        when (shown) {
+            QuoteLevel.PICK -> RecipePicker(onBack = { level = QuoteLevel.MAIN }, onPick = { setupUid = it.uid; level = QuoteLevel.SETUP })
+            QuoteLevel.SETUP -> if (setupRecipe == null) {
+                RecipePicker(onBack = { level = QuoteLevel.MAIN }, onPick = { setupUid = it.uid })
+            } else {
+                RecipeCostingScreen(
+                    setupRecipe,
+                    onBack = { level = if (appliedUid == setupRecipe.uid) QuoteLevel.MAIN else QuoteLevel.PICK },
+                    onUse = { e -> apply(setupRecipe.uid, setupRecipe.name, e) },
+                    onAtelier = ::openAtelier,
+                )
+            }
+            QuoteLevel.ATELIER -> AtelierScreen(
+                AtelierStart(AtelierPane.valueOf(atelier[0]!!), atelier[1], atelier[2]?.toLong(), atelier[3]?.toLong()),
+                onBack = { level = atelierReturn },
+            )
+            QuoteLevel.MAIN -> QuoteForm(
+                hours = Filled(hours, hoursCalc),
+                onHours = { hours = it },
+                rate = rate,
+                onRate = { rate = it; rateTyped = true },
+                discount = discount,
+                onDiscount = { discount = it },
+                rows = rows,
+                defaultMultiplier = defaultMultiplier,
+                settings = effective,
+                applied = appliedName?.let { it to appliedSummary.orEmpty() },
+                recipeTime = appliedTime,
+                onPickRecipe = { level = QuoteLevel.PICK },
+                onOpenApplied = { setupUid = appliedUid; level = QuoteLevel.SETUP },
+                onClearApplied = {
+                    appliedUid = null; appliedName = null; appliedSummary = null; appliedTime = null
+                    if (hoursCalc != null && Filled(hours, hoursCalc).source == Source.CALCULATED) hours = ""
+                    hoursCalc = null
+                    rows.removeAll { it.name != null && it.calcCost != null && Filled(it.cost, it.calcCost).source == Source.CALCULATED }
+                    rows.replaceAll { it.copy(name = null, calcCost = null, calcMultiplier = null) }
+                    if (rows.isEmpty()) rows.add(MaterialRow(multiplier = defaultMultiplier))
+                },
+                onAtelier = { openAtelier(AtelierStart(AtelierPane.SAMPLES)) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun QuoteForm(
+    hours: Filled,
+    onHours: (String) -> Unit,
+    rate: String,
+    onRate: (String) -> Unit,
+    discount: String,
+    onDiscount: (String) -> Unit,
+    rows: SnapshotStateList<MaterialRow>,
+    defaultMultiplier: String,
+    settings: PricingSettings,
+    applied: kotlin.Pair<String, String>?,
+    recipeTime: String?,
+    onPickRecipe: () -> Unit,
+    onOpenApplied: () -> Unit,
+    onClearApplied: () -> Unit,
+    onAtelier: () -> Unit,
+) {
+    val started = hours.text.isNotBlank() || rows.any { it.cost.isNotBlank() }
     val motion = LocalMotion.current
 
     val quote: Result<Quote> = runCatching {
@@ -78,7 +227,7 @@ fun QuoteScreen(settings: PricingSettings = PricingSettings()) {
             )
         }
         calculateQuote(
-            hours = requireNotNull(parseDecimal(hours.ifBlank { "0" })) { "Horas inválidas" },
+            hours = requireNotNull(parseDecimal(hours.text.ifBlank { "0" })) { "Horas inválidas" },
             materials = items,
             discount = requireNotNull(parseDecimal(discount.ifBlank { "0" })) { "Desconto inválido" },
             settings = settings.copy(hourlyRate = requireNotNull(parseDecimal(rate)) { "Valor da hora inválido" }),
@@ -94,17 +243,36 @@ fun QuoteScreen(settings: PricingSettings = PricingSettings()) {
             .padding(Space.m),
         verticalArrangement = Arrangement.spacedBy(Space.s),
     ) {
-        Pair(stacked) { first ->
-            NumberField("Horas", hours, { hours = it }, first)
-            NumberField("Valor da hora (R$)", rate, { rate = it }, first)
+        // Pricing from a recipe, and the atelier where samples, yarns and settings live.
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.xs), verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+            TonalAction(if (applied == null) "🧶 Calcular pela receita" else "Trocar receita", onClick = onPickRecipe)
+            TonalAction("⚙️ Amostras, fios e ajustes", onClick = onAtelier)
         }
+        if (applied != null) {
+            Paper(color = Palette.oliveSoft, contentColor = Palette.oliveDark, padding = Space.s) {
+                Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+                    Text("Receita: ${applied.first}", fontWeight = FontWeight.Bold)
+                    Text(applied.second)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.xs)) {
+                        TextButton(onClick = onOpenApplied, colors = ButtonDefaults.textButtonColors(contentColor = Palette.oliveDark)) { Text("Ver detalhes") }
+                        TextButton(onClick = onClearApplied, colors = ButtonDefaults.textButtonColors(contentColor = Palette.choc2)) { Text("Tirar a receita") }
+                    }
+                }
+            }
+        }
+
+        Pair(stacked) { first ->
+            NumberField("Horas", hours.text, onHours, first)
+            NumberField("Valor da hora (R$)", rate, onRate, first)
+        }
+        if (applied != null) SourceNote("Horas", hours, ending = "as", extra = recipeTime?.let { "receita: $it" }, onRestore = onHours)
 
         SectionTitle("Materiais", Modifier.padding(top = Space.xs))
         rows.forEachIndexed { index, row ->
             Column {
                 // Each material is named, with its own Remover beside the name.
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Material ${index + 1}", color = Palette.body, modifier = Modifier.weight(1f))
+                    Text(row.name ?: "Material ${index + 1}", color = Palette.body, modifier = Modifier.weight(1f))
                     TextButton(
                         onClick = { rows.removeAt(index) },
                         colors = ButtonDefaults.textButtonColors(contentColor = Palette.choc2),
@@ -113,6 +281,16 @@ fun QuoteScreen(settings: PricingSettings = PricingSettings()) {
                 Pair(stacked) { field ->
                     NumberField("Custo (R$)", row.cost, { rows[index] = row.copy(cost = it) }, field)
                     NumberField("Multiplicador", row.multiplier, { rows[index] = row.copy(multiplier = it) }, field)
+                }
+                if (applied != null) {
+                    val cost = Filled(row.cost, row.calcCost)
+                    val multiplier = Filled(row.multiplier, row.calcMultiplier)
+                    if (cost.source == Source.OVERRIDDEN || multiplier.source == Source.OVERRIDDEN) {
+                        if (cost.source == Source.OVERRIDDEN) SourceNote("Custo", cost) { rows[index] = rows[index].copy(cost = it) }
+                        if (multiplier.source == Source.OVERRIDDEN) SourceNote("Multiplicador", multiplier) { rows[index] = rows[index].copy(multiplier = it) }
+                    } else {
+                        SourceNote("Custo e multiplicador", cost, ending = "os") {}
+                    }
                 }
             }
         }
@@ -126,7 +304,7 @@ fun QuoteScreen(settings: PricingSettings = PricingSettings()) {
             Text("Adicionar material")
         }
 
-        NumberField("Desconto (R$, opcional)", discount, { discount = it }, Modifier.fillMaxWidth())
+        NumberField("Desconto (R$, opcional)", discount, onDiscount, Modifier.fillMaxWidth())
 
         Swap(
             target = if (started) quote else null,
@@ -148,6 +326,31 @@ fun QuoteScreen(settings: PricingSettings = PricingSettings()) {
         }
     }
 }
+
+/**
+ * [ending] agrees with [what]: "o" (custo), "as" (horas), "os" (custo e multiplicador).
+ * Under a number, once a recipe was used: "Calculado pela receita" while it is the recipe's, or "digitado por você"
+ * with the recipe's value and a button to put it back. Nothing is shown before a recipe is used, so a quote typed by
+ * hand looks as before.
+ */
+@Composable
+private fun SourceNote(what: String, field: Filled, ending: String = "o", extra: String? = null, onRestore: (String) -> Unit) {
+    when (field.source) {
+        Source.CALCULATED -> Text(
+            "🧶 $what: calculad$ending pela receita" + (extra?.let { " ($it)" } ?: ""),
+            color = Palette.oliveDark,
+            style = MaterialTheme.typography.bodySmall,
+        )
+        Source.OVERRIDDEN -> FlowRow(verticalArrangement = Arrangement.Center, itemVerticalAlignment = Alignment.CenterVertically) {
+            Text("✏️ $what: digitad$ending por você (a receita deu ${field.calculated})", color = Palette.choc, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
+            TextButton(onClick = { onRestore(field.calculated!!) }, colors = ButtonDefaults.textButtonColors(contentColor = Palette.oliveDark)) {
+                Text("Usar ${field.calculated}")
+            }
+        }
+        Source.TYPED -> Text("✏️ $what: digitad$ending por você", color = Palette.choc, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
 
 /** Two fields side by side, or one above the other when the text is large. */
 @Composable

@@ -33,6 +33,11 @@ android {
     }
 }
 
+// Room writes each database version's schema here; MigrationTest builds version 1 from 1.json.
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 dependencies {
     implementation("androidx.core:core-ktx:1.16.0")
     implementation("androidx.activity:activity-compose:1.10.1")
