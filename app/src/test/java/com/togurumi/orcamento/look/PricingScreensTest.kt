@@ -191,6 +191,15 @@ abstract class PricingScreensTest(private val prefix: String, private val fontSc
         shot("29b-quote-from-recipe-bottom")
     }
 
+    @Test fun `31 recipe with a sewn part missing its join stitches`() {
+        seed(complete = true)
+        runBlocking { app.costing.savePartSetup(coelho.uid, "Cabeça#0", PartSetup(join = JoinType.LOW_SEW)) }
+        tap("🧶 Calcular pela receita")
+        tap("Coelho Bento")
+        waitFor("faltam os pontos da junção")
+        shot("31-recipe-join-missing")
+    }
+
     @Test fun `30 quote typed over`() {
         seed(complete = true)
         tap("🧶 Calcular pela receita")

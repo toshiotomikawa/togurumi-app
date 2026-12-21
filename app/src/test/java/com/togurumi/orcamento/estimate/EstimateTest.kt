@@ -151,6 +151,54 @@ class EstimateTest {
     }
 
     @Test
+    fun `a crocheted or sewn part with no join stitches is a gap, never a free join`() {
+        // T5-FIX H1. No-sew with 0 is fine; low-sew or sewn with 0 blocks the quote.
+        val p = pattern(part("Focinho", 1, SINGLE_CROCHET to 10), part("Orelha", 2, SINGLE_CROCHET to 10), part("Cauda", 1, SINGLE_CROCHET to 10))
+        val keys = partKeys(p.parts)
+        val setups = mapOf(
+            keys[0] to PartSetup(join = JoinType.LOW_SEW, joinStitches = 0),
+            keys[1] to PartSetup(join = JoinType.SEWN),
+            keys[2] to PartSetup(join = JoinType.NO_SEW),
+        )
+        val e = estimate(p, setups, chenille.id, listOf(chenille), listOf(sample(SINGLE_CROCHET, "300", "2")))
+        assertEquals(
+            listOf<Gap>(Gap.NoJoinStitches("Focinho", "Focinho#0", JoinType.LOW_SEW), Gap.NoJoinStitches("Orelha", "Orelha#0", JoinType.SEWN)),
+            e.gaps,
+        )
+        assertNull(quoteFill(e, d("3")))
+        val fixed = estimate(p, setups + (keys[0] to PartSetup(join = JoinType.LOW_SEW, joinStitches = 6)) + (keys[1] to PartSetup(join = JoinType.SEWN, joinStitches = 6)),
+            chenille.id, listOf(chenille), listOf(sample(SINGLE_CROCHET, "300", "2")))
+        assertTrue(fixed.gaps.toString(), fixed.complete)
+        eq("48", fixed.lowSewSeconds) // 6 x 8
+        eq("240", fixed.sewnSeconds) // 2 x 6 x 20
+    }
+
+    @Test
+    fun `an unreadable newest sample is a gap, and an older one is not used instead`() {
+        // T5-FIX L6: the newest saved row for pb in chenille could not be read.
+        val old = sample(SINGLE_CROCHET, "300", "2", on = 1)
+        val p = pattern(part("Corpo", 1, SINGLE_CROCHET to 50))
+        val e = estimate(p, emptyMap(), chenille.id, listOf(chenille), listOf(old), unreadableSamples = listOf(SampleRef(SINGLE_CROCHET.name, chenille.id, 5 * day, 7)))
+        assertEquals(listOf<Gap>(Gap.UnreadableSample("Corpo", SINGLE_CROCHET, chenille)), e.gaps)
+        eq("0", e.crochetSeconds)
+        // An unreadable row older than a good one changes nothing.
+        val ok = estimate(p, emptyMap(), chenille.id, listOf(chenille), listOf(sample(SINGLE_CROCHET, "300", "2", on = 9)), unreadableSamples = listOf(SampleRef(SINGLE_CROCHET.name, chenille.id, 5 * day, 7)))
+        assertTrue(ok.complete)
+    }
+
+    @Test
+    fun `the total grams shown add up the yarn lines as shown`() {
+        // T5-FIX L3: rosa 9.36 g shows 9,4; bege 3.456 g shows 3,5; the total shows 12,9 (exact 12.816 still drives finishing).
+        val p = pattern(part("Cabeça", 1, SINGLE_CROCHET to 234), part("Orelha", 1, SINGLE_CROCHET to 72))
+        val setups = mapOf(partKeys(p.parts)[1] to PartSetup(yarnId = chenilleBege.id))
+        val e = estimate(p, setups, chenille.id, listOf(chenille, chenilleBege), listOf(sample(SINGLE_CROCHET, "300", "2"), sample(SINGLE_CROCHET, "300", "2.4", yarn = chenilleBege)))
+        eq("9.36", e.yarns[0].grams)
+        eq("3.456", e.yarns[1].grams)
+        eq("12.816", e.grams)
+        assertEquals("12,9 g", formatGrams(e.shownGrams))
+    }
+
+    @Test
     fun `join seconds follow the settings`() {
         val p = pattern(part("Braço", 1, SINGLE_CROCHET to 10))
         val setups = mapOf(partKeys(p.parts)[0] to PartSetup(join = JoinType.SEWN, joinStitches = 12))

@@ -17,6 +17,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -30,6 +33,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.snapshots.SnapshotStateList
+import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -105,13 +112,14 @@ internal fun rememberEstimate(recipe: Recipe): Pair<Estimate, RecipeCosting>? {
     val samples by costing.samples.collectAsState(initial = null)
     val settings by costing.settings.collectAsState(initial = null)
     val setup by remember(recipe.uid) { costing.costing(recipe.uid) }.collectAsState(initial = null)
+    val broken by costing.unreadableSamples.collectAsState(initial = emptyList())
     val pattern = remember(recipe.pattern) { PatternParser.parse(recipe.pattern) }
     val y = yarns ?: return null
     val s = samples ?: return null
     val st = settings ?: return null
     val c = setup ?: return null
     val defaultYarn = c.defaultYarnId ?: y.singleOrNull()?.id
-    return estimate(pattern, c.setups, defaultYarn, y.map { it.toYarn() }, s, c.extraItems, c.checkedLines, st.estimate, c.unpricedExtras) to c
+    return estimate(pattern, c.setups, defaultYarn, y.map { it.toYarn() }, s, c.extraItems, c.checkedLines, st.estimate, c.unpricedExtras, broken) to c
 }
 
 private val numbers = KeyboardOptions(keyboardType = KeyboardType.Decimal)
@@ -146,7 +154,7 @@ internal fun RecipeCostingScreen(recipe: Recipe, onBack: () -> Unit, onUse: (Est
             Totals(e)
             val onlyNoSew = pattern.parts.size > 1 && e.parts.all { it.join == JoinType.NO_SEW }
             if (onlyNoSew) Text("Todas as partes estão sem costura. Se alguma é costurada ou crochetada, marque abaixo.", color = Palette.choc, fontWeight = FontWeight.SemiBold)
-            if (e.gaps.isNotEmpty()) Gaps(e.gaps, recipe.uid, onAtelier)
+            if (e.gaps.isNotEmpty()) Gaps(e.gaps, recipe.uid, c.setups, onAtelier)
 
             SectionTitle("Fio principal", Modifier.padding(top = Space.xs))
             val defaultYarn = c.defaultYarnId ?: yarns.singleOrNull()?.id
@@ -217,8 +225,12 @@ internal fun RecipeCostingScreen(recipe: Recipe, onBack: () -> Unit, onUse: (Est
                 }
             }
         }
-        // The total and the button stay in reach however far the setup scrolls.
-        result?.first?.let { e -> UseBar(e, onUse) }
+        // The total and the button stay in reach however far the setup scrolls, under a hairline so cards do not end flush.
+        result?.first?.let { e ->
+            HorizontalDivider(color = Palette.line)
+            Spacer(Modifier.height(Space.xs))
+            UseBar(e, onUse)
+        }
     }
 }
 
@@ -234,14 +246,14 @@ private fun UseBar(e: Estimate, onUse: (Estimate) -> Unit) {
             )
         } else if (largeText()) {
             Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-                Text(formatDuration(e.totalSeconds) + " · " + formatGrams(e.grams), color = Palette.oliveDark, fontWeight = FontWeight.Bold)
+                Text(formatDuration(e.totalSeconds) + " · " + formatGrams(e.shownGrams), color = Palette.oliveDark, fontWeight = FontWeight.Bold)
                 PrimaryAction("Usar no orçamento", Modifier.fillMaxWidth()) { onUse(e) }
             }
         } else {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.s)) {
                 Column(Modifier.weight(1f)) {
                     Text(formatDuration(e.totalSeconds), color = Palette.oliveDark, fontWeight = FontWeight.Bold)
-                    Text(formatGrams(e.grams) + " de fio", color = Palette.oliveDark)
+                    Text(formatGrams(e.shownGrams) + " de fio", color = Palette.oliveDark)
                 }
                 PrimaryAction("Usar no orçamento") { onUse(e) }
             }
@@ -264,11 +276,12 @@ private fun JoinStitches(partKey: String, saved: Int, onChange: (Int) -> Unit) {
         text,
         { typed ->
             text = typed
-            typed.trim().ifEmpty { "0" }.toIntOrNull()?.takeIf { it >= 0 }?.let(onChange)
+            // Blank or not a whole number saves 0, so the join is a gap until she types it right; the old value never stays.
+            onChange(typed.trim().toIntOrNull()?.takeIf { it > 0 } ?: 0)
         },
         Modifier.fillMaxWidth(),
         keyboardOptions = wholeNumbers,
-        isError = text.isNotBlank() && text.trim().toIntOrNull()?.takeIf { it >= 0 } == null,
+        isError = text.trim().toIntOrNull()?.takeIf { it > 0 } == null,
     )
 }
 
@@ -312,7 +325,7 @@ private fun TotalLine(label: String, value: String) {
 
 /** Each gap with what fixes it. */
 @Composable
-private fun Gaps(gaps: List<Gap>, uid: String, onAtelier: (AtelierStart) -> Unit) {
+private fun Gaps(gaps: List<Gap>, uid: String, setups: Map<String, PartSetup>, onAtelier: (AtelierStart) -> Unit) {
     val costing = rememberCosting()
     val scope = rememberCoroutineScope()
     val unread = gaps.filterIsInstance<Gap.UnreadLine>()
@@ -350,9 +363,21 @@ private fun Gaps(gaps: List<Gap>, uid: String, onAtelier: (AtelierStart) -> Unit
                         Text("Escolha o fio principal", color = Palette.error, fontWeight = FontWeight.Bold)
                         Text("Sem fio: ${gap.parts.joinToString(", ")}. Escolha logo abaixo; cada parte pode ter o seu.", color = Palette.body, style = MaterialTheme.typography.bodySmall)
                     }
+                    is Gap.NoJoinStitches -> {
+                        Text("${gap.part}: faltam os pontos da junção (${joinName(gap.join)})", color = Palette.error, fontWeight = FontWeight.Bold)
+                        Text("Digite quantos pontos a junção tem, na parte abaixo. Se a parte não é presa assim, marque sem costura.", color = Palette.body, style = MaterialTheme.typography.bodySmall)
+                        TonalAction("Sem costura nesta parte") {
+                            scope.launch { costing.savePartSetup(uid, gap.key, (setups[gap.key] ?: PartSetup()).copy(join = JoinType.NO_SEW)) }
+                        }
+                    }
+                    is Gap.UnreadableSample -> {
+                        Text("A amostra mais recente de ${shortStitch(gap.stitch)} em ${gap.yarn.label} não pôde ser lida", color = Palette.error, fontWeight = FontWeight.Bold)
+                        Text("A amostra anterior não é usada no lugar dela. Registre de novo.", color = Palette.body, style = MaterialTheme.typography.bodySmall)
+                        TonalAction("Fazer amostra") { onAtelier(AtelierStart(AtelierPane.SAMPLES, gap.stitch.name, gap.yarn.id)) }
+                    }
                     is Gap.NoExtraCost -> {
-                        Text("Falta o custo de: ${gap.names.joinToString(", ")}", color = Palette.error, fontWeight = FontWeight.Bold)
-                        Text("Preencha quantidade, custo unitário e multiplicador em Outros materiais, ou remova o item.", color = Palette.body, style = MaterialTheme.typography.bodySmall)
+                        Text("Falta ou está errado o custo de: ${gap.names.joinToString(", ")}", color = Palette.error, fontWeight = FontWeight.Bold)
+                        Text("Confira quantidade, custo unitário e multiplicador (sem números negativos) em Outros materiais, ou remova o item.", color = Palette.body, style = MaterialTheme.typography.bodySmall)
                     }
                     Gap.NoStitches -> {
                         Text("Esta receita não tem carreiras", color = Palette.error, fontWeight = FontWeight.Bold)
@@ -373,13 +398,23 @@ private class ExtraDraft(val id: Long, name: String, quantity: String, unitCost:
     var multiplier by mutableStateOf(multiplier)
 }
 
+/** Keeps what she typed across rotation and process death: six texts per material, the id first. */
+private val draftsSaver = listSaver<SnapshotStateList<ExtraDraft>, String>(
+    save = { list -> list.flatMap { listOf(it.id.toString(), it.name, it.quantity, it.unitCost, it.multiplier, it.notes) } },
+    restore = { saved -> saved.chunked(6) { ExtraDraft(it[0].toLong(), it[1], it[2], it[3], it[4], it[5]) }.toMutableStateList() },
+)
+
+/** Blank, not a number, or below zero: the same rule the estimate uses, so a red field is always the reason for the gap. */
+private fun badAmount(text: String): Boolean = parseDecimal(text)?.let { it.signum() < 0 } ?: true
+
 /** Stuffing, eyes, a key ring: each with its quantity, unit cost and own multiplier. Saved as she types. */
 @Composable
 private fun Extras(uid: String, saved: List<ExtraRow>, defaultMultiplier: BigDecimal, onAdded: () -> Unit) {
     val costing = rememberCosting()
     val scope = rememberCoroutineScope()
-    val drafts = remember(uid) { mutableStateListOf<ExtraDraft>() }
-    var loaded by remember(uid) { mutableStateOf(false) }
+    val drafts = rememberSaveable(uid, saver = draftsSaver) { mutableStateListOf() }
+    // Read from the database once; after that, and after rotation, the fields show what she typed.
+    var loaded by rememberSaveable(uid) { mutableStateOf(false) }
     LaunchedEffect(saved) {
         if (!loaded) {
             fun shown(t: String) = t.toBigDecimalOrNull()?.let(::decimalText) ?: t
@@ -389,29 +424,33 @@ private fun Extras(uid: String, saved: List<ExtraRow>, defaultMultiplier: BigDec
     }
 
     // Every keystroke is saved as typed; a blank or wrong number makes the item a gap, never a free material.
-    fun save(index: Int, d: ExtraDraft) {
+    // The position is looked up when saving, so a row removed above never leaves a stale one.
+    fun save(d: ExtraDraft) {
         fun stored(t: String) = parseDecimal(t)?.toPlainString() ?: t.trim()
+        val position = drafts.indexOf(d).coerceAtLeast(0)
         scope.launch {
-            costing.saveExtra(ExtraRow(d.id, uid, index, d.name.trim(), stored(d.quantity), stored(d.unitCost), stored(d.multiplier), d.notes.trim()))
+            costing.saveExtra(ExtraRow(d.id, uid, position, d.name.trim(), stored(d.quantity), stored(d.unitCost), stored(d.multiplier), d.notes.trim()))
         }
     }
 
     SectionTitle("Outros materiais", Modifier.padding(top = Space.xs))
     Text("Enchimento, olhos, chaveiro, embalagem: o que não é fio.", color = Palette.body)
-    drafts.forEachIndexed { index, d ->
-        Paper {
-            Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TogurumiField("Material", d.name, { d.name = it; save(index, d) }, Modifier.weight(1f))
-                    IconAction(Icons.Filled.Delete, "Remover ${d.name.ifBlank { "material" }}", onClick = {
-                        drafts.removeAt(index)
-                        scope.launch { costing.deleteExtra(d.id) }
-                    })
+    drafts.forEach { d ->
+        key(d.id) {
+            Paper {
+                Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TogurumiField("Material", d.name, { d.name = it; save(d) }, Modifier.weight(1f))
+                        IconAction(Icons.Filled.Delete, "Remover ${d.name.ifBlank { "material" }}", onClick = {
+                            drafts.remove(d)
+                            scope.launch { costing.deleteExtra(d.id) }
+                        })
+                    }
+                    TogurumiField("Quantidade", d.quantity, { d.quantity = it; save(d) }, Modifier.fillMaxWidth(), keyboardOptions = numbers, isError = badAmount(d.quantity))
+                    TogurumiField("Custo unitário (R$)", d.unitCost, { d.unitCost = it; save(d) }, Modifier.fillMaxWidth(), keyboardOptions = numbers, isError = badAmount(d.unitCost))
+                    TogurumiField("Multiplicador", d.multiplier, { d.multiplier = it; save(d) }, Modifier.fillMaxWidth(), keyboardOptions = numbers, isError = badAmount(d.multiplier))
+                    TogurumiField("Observações (opcional)", d.notes, { d.notes = it; save(d) }, Modifier.fillMaxWidth())
                 }
-                TogurumiField("Quantidade", d.quantity, { d.quantity = it; save(index, d) }, Modifier.fillMaxWidth(), keyboardOptions = numbers, isError = parseDecimal(d.quantity) == null)
-                TogurumiField("Custo unitário (R$)", d.unitCost, { d.unitCost = it; save(index, d) }, Modifier.fillMaxWidth(), keyboardOptions = numbers, isError = parseDecimal(d.unitCost) == null)
-                TogurumiField("Multiplicador", d.multiplier, { d.multiplier = it; save(index, d) }, Modifier.fillMaxWidth(), keyboardOptions = numbers, isError = parseDecimal(d.multiplier) == null)
-                TogurumiField("Observações (opcional)", d.notes, { d.notes = it; save(index, d) }, Modifier.fillMaxWidth())
             }
         }
     }

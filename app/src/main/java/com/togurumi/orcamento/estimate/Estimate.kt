@@ -142,7 +142,16 @@ sealed interface Gap {
 
     /** Other materials whose quantity, cost or multiplier is still blank or not a number. */
     data class NoExtraCost(val names: List<String>) : Gap
+
+    /** A crocheted or sewn part with no join stitches: its join would silently add nothing. [key] is its [partKeys] key. */
+    data class NoJoinStitches(val part: String, val key: String, val join: JoinType) : Gap
+
+    /** The newest saved sample of a stitch in a yarn could not be read, so an older one is not used in its place. */
+    data class UnreadableSample(val part: String, val stitch: StitchType, val yarn: Yarn) : Gap
 }
+
+/** A saved sample row that could not be read: only what is needed to know it is the newest. */
+data class SampleRef(val stitch: String, val yarnId: Long, val takenAt: Long, val id: Long)
 
 /** One part, with everything it adds. Times and grams count every piece of the part ("Arm x2" counts both arms). */
 data class PartEstimate(
@@ -177,6 +186,13 @@ data class Estimate(
     val complete: Boolean get() = gaps.isEmpty()
 
     val totalSeconds: BigDecimal get() = crochetSeconds + lowSewSeconds + sewnSeconds + finishingSeconds
+
+    /**
+     * The grams to show as the piece's total: the sum of each yarn's grams as shown (to 0,1 g), so the lines add up
+     * on screen. Finishing time still uses the exact [grams].
+     */
+    val shownGrams: BigDecimal get() =
+        if (yarns.isEmpty()) grams.setScale(1, RoundingMode.HALF_UP) else yarns.fold(BigDecimal.ZERO) { sum, u -> sum + u.grams.setScale(1, RoundingMode.HALF_UP) }
 
     /** Hours for the quote, to two decimals (36 seconds), rounded half up. */
     val hours: BigDecimal get() = hoursOf(totalSeconds)
@@ -244,6 +260,7 @@ fun estimate(
     checkedLines: Set<String> = emptySet(),
     settings: EstimateSettings = EstimateSettings(),
     unpricedExtras: List<String> = emptyList(),
+    unreadableSamples: List<SampleRef> = emptyList(),
 ): Estimate {
     val gaps = mutableListOf<Gap>()
     val checked = mutableListOf<String>()
@@ -278,7 +295,13 @@ fun estimate(
         if (yarn != null) {
             for ((type, n) in counts) {
                 val sample = newestSample(samples, type.name, yarn.id)
-                if (sample == null) {
+                val broken = unreadableSamples.filter { it.stitch == type.name && it.yarnId == yarn.id }
+                    .maxWithOrNull(compareBy({ it.takenAt }, { it.id }))
+                val brokenIsNewest = broken != null &&
+                    (sample == null || broken.takenAt > sample.takenAt || (broken.takenAt == sample.takenAt && broken.id > sample.id))
+                if (brokenIsNewest) {
+                    gaps += Gap.UnreadableSample(name, type, yarn)
+                } else if (sample == null) {
                     gaps += Gap.NoSample(name, type, yarn, n)
                 } else {
                     seconds += sample.secondsPerStitch.multiply(BigDecimal(n))
@@ -291,6 +314,7 @@ fun estimate(
             JoinType.LOW_SEW -> settings.lowSewSecondsPerStitch
             JoinType.SEWN -> settings.sewnSecondsPerStitch
         }
+        if (setup.join != JoinType.NO_SEW && setup.joinStitches <= 0) gaps += Gap.NoJoinStitches(name, keys[index], setup.join)
         val joinSeconds = perStitch.multiply(BigDecimal(setup.joinStitches)).multiply(BigDecimal(part.repeat))
         PartEstimate(name, part.repeat, yarn, counts, seconds, grams, setup.join, joinSeconds)
     }

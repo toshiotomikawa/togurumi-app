@@ -33,6 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -132,8 +133,10 @@ internal fun AtelierScreen(start: AtelierStart, onBack: () -> Unit) {
         ) {
             val f = form
             when {
-                pane == AtelierPane.SAMPLES && f == "sample" -> SampleForm(start.stitch, start.yarnId, onDone = { form = null })
-                pane == AtelierPane.SAMPLES -> SamplesPane(onNew = { form = "sample" })
+                // "sample" opens on the stitch and yarn she came for; a later "Nova amostra" opens blank ("sample-new").
+                pane == AtelierPane.SAMPLES && f == "sample" -> key(f) { SampleForm(start.stitch, start.yarnId, onDone = { form = null }) }
+                pane == AtelierPane.SAMPLES && f == "sample-new" -> key(f) { SampleForm(null, null, onDone = { form = null }) }
+                pane == AtelierPane.SAMPLES -> SamplesPane(onNew = { form = "sample-new" })
                 pane == AtelierPane.YARNS && f != null && f.startsWith("yarn:") -> YarnForm(f.removePrefix("yarn:").toLong(), onDone = { form = null })
                 pane == AtelierPane.YARNS -> YarnsPane(onOpen = { form = "yarn:$it" })
                 else -> SettingsPane()
@@ -249,10 +252,10 @@ private fun SampleForm(stitch: String?, yarnId: Long?, onDone: () -> Unit) {
     Stopwatch { total -> minutes = (total / 60).toString(); seconds = (total % 60).toString() }
     // Side by side, or one above the other when the text is large, as on the quote.
     val minutesField = @Composable { m: Modifier ->
-        TogurumiField("Minutos", minutes, { minutes = it }, m, keyboardOptions = wholeNumbers, isError = minutes.isNotBlank() && minutes.trim().toIntOrNull() == null)
+        TogurumiField("Minutos", minutes, { minutes = it }, m, keyboardOptions = wholeNumbers, isError = minutes.isNotBlank() && (minutes.trim().toIntOrNull() ?: -1) < 0)
     }
     val secondsField = @Composable { m: Modifier ->
-        TogurumiField("Segundos", seconds, { seconds = it }, m, keyboardOptions = numbers, isError = seconds.isNotBlank() && parseDecimal(seconds) == null)
+        TogurumiField("Segundos", seconds, { seconds = it }, m, keyboardOptions = numbers, isError = seconds.isNotBlank() && (parseDecimal(seconds)?.signum() ?: -1) < 0)
     }
     if (largeText()) {
         minutesField(Modifier.fillMaxWidth())
@@ -263,7 +266,7 @@ private fun SampleForm(stitch: String?, yarnId: Long?, onDone: () -> Unit) {
             secondsField(Modifier.weight(1f))
         }
     }
-    TogurumiField("Peso da amostra (g)", grams, { grams = it }, Modifier.fillMaxWidth(), keyboardOptions = numbers, isError = grams.isNotBlank() && parseDecimal(grams) == null)
+    TogurumiField("Peso da amostra (g)", grams, { grams = it }, Modifier.fillMaxWidth(), keyboardOptions = numbers, isError = grams.isNotBlank() && (parseDecimal(grams)?.signum() ?: -1) <= 0)
     TogurumiField("Observações (opcional)", notes, { notes = it }, Modifier.fillMaxWidth(), multiline = true, minLines = 2)
     TogurumiField("Data da amostra (dd/mm/aaaa)", date, { date = it }, Modifier.fillMaxWidth(), keyboardOptions = wholeNumbers, isError = parseDate(date) == null)
     problem?.let { ErrorNote(it) }
@@ -373,9 +376,9 @@ private fun YarnForm(id: Long, onDone: () -> Unit) {
     TogurumiField("Nome", name, { name = it }, Modifier.fillMaxWidth())
     TogurumiField("Composição (ex.: chenille, algodão)", composition, { composition = it }, Modifier.fillMaxWidth())
     TogurumiField("Cor (opcional)", colour, { colour = it }, Modifier.fillMaxWidth())
-    TogurumiField("Preço do novelo (R$)", price, { price = it }, Modifier.fillMaxWidth(), keyboardOptions = numbers, isError = price.isNotBlank() && parseDecimal(price) == null)
-    TogurumiField("Peso do novelo (g)", packGrams, { packGrams = it }, Modifier.fillMaxWidth(), keyboardOptions = numbers, isError = packGrams.isNotBlank() && parseDecimal(packGrams) == null)
-    TogurumiField("Metragem do novelo (m)", packMeters, { packMeters = it }, Modifier.fillMaxWidth(), keyboardOptions = numbers, isError = packMeters.isNotBlank() && parseDecimal(packMeters) == null)
+    TogurumiField("Preço do novelo (R$)", price, { price = it }, Modifier.fillMaxWidth(), keyboardOptions = numbers, isError = price.isNotBlank() && (parseDecimal(price)?.signum() ?: -1) < 0)
+    TogurumiField("Peso do novelo (g)", packGrams, { packGrams = it }, Modifier.fillMaxWidth(), keyboardOptions = numbers, isError = packGrams.isNotBlank() && (parseDecimal(packGrams)?.signum() ?: -1) <= 0)
+    TogurumiField("Metragem do novelo (m)", packMeters, { packMeters = it }, Modifier.fillMaxWidth(), keyboardOptions = numbers, isError = packMeters.isNotBlank() && (parseDecimal(packMeters)?.signum() ?: -1) <= 0)
     TogurumiField("Observações (opcional)", notes, { notes = it }, Modifier.fillMaxWidth(), multiline = true, minLines = 2)
     problem?.let { ErrorNote(it) }
 
@@ -435,6 +438,14 @@ private val settingFields = listOf(
     SettingField("Enchimento e acabamento: minutos por grama", { it.estimate.finishingMinutesPerGram }) { s, v -> s.copy(estimate = s.estimate.copy(finishingMinutesPerGram = v)) },
 )
 
+/** Blank, not a number, below zero, or a deposit above 100 %: marked on the field, and Salvar refuses it. */
+private fun settingProblem(f: SettingField, text: String): Boolean {
+    val v = parseDecimal(text) ?: return true
+    return v.signum() < 0 || (f === settingFields[DEPOSIT] && v > BigDecimal(100))
+}
+
+private const val DEPOSIT = 4
+
 @Composable
 private fun SettingsPane() {
     val costing = rememberCosting()
@@ -456,12 +467,13 @@ private fun SettingsFields(current: AppSettings, costing: CostingStore) {
     settingFields.forEachIndexed { i, f ->
         if (i == 5) SectionTitle("Tempo", Modifier.padding(top = Space.xs))
         val text by texts[i]
-        TogurumiField(f.label, text, { texts[i].value = it }, Modifier.fillMaxWidth(), keyboardOptions = numbers, isError = text.isNotBlank() && parseDecimal(text) == null)
+        TogurumiField(f.label, text, { texts[i].value = it }, Modifier.fillMaxWidth(), keyboardOptions = numbers, isError = settingProblem(f, text))
     }
     Text("Enchimento e acabamento = minutos fixos + minutos por grama × gramas de fio da peça.", color = Palette.body, style = MaterialTheme.typography.bodySmall)
     problem?.let { ErrorNote(it) }
     PrimaryAction("Salvar ajustes") {
         val result = runCatching {
+            settingFields.forEachIndexed { i, f -> require(!settingProblem(f, texts[i].value)) { "${f.label}: valor inválido" } }
             settingFields.foldIndexed(AppSettings()) { i, s, f ->
                 f.set(s, requireNotNull(parseDecimal(texts[i].value)) { "${f.label}: valor inválido" })
             }.also { require(it.pricing.depositPercent <= BigDecimal(100)) { "O sinal precisa ficar entre 0% e 100%" } }

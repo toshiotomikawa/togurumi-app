@@ -42,6 +42,7 @@ import com.togurumi.orcamento.TogurumiApplication
 import com.togurumi.orcamento.estimate.Estimate
 import com.togurumi.orcamento.estimate.Filled
 import com.togurumi.orcamento.estimate.Source
+import com.togurumi.orcamento.estimate.decimalText
 import com.togurumi.orcamento.estimate.formatDuration
 import com.togurumi.orcamento.estimate.formatGrams
 import com.togurumi.orcamento.estimate.quoteFill
@@ -92,10 +93,10 @@ fun QuoteScreen(settings: PricingSettings? = null) {
     val saved by costing.settings.collectAsState(initial = null)
     // A settings argument wins; otherwise the maker's saved settings, and the defaults until they load.
     val effective = settings ?: saved?.pricing ?: PricingSettings()
-    val defaultMultiplier = effective.defaultMaterialMultiplier.toPlainString()
+    val defaultMultiplier = decimalText(effective.defaultMaterialMultiplier)
     var hours by rememberSaveable { mutableStateOf("") }
     var hoursCalc by rememberSaveable { mutableStateOf<String?>(null) }
-    var rate by rememberSaveable { mutableStateOf(effective.hourlyRate.toPlainString()) }
+    var rate by rememberSaveable { mutableStateOf(decimalText(effective.hourlyRate)) }
     var rateTyped by rememberSaveable { mutableStateOf(false) }
     var discount by rememberSaveable { mutableStateOf("") }
     val rows = rememberSaveable(saver = rowsSaver) { mutableStateListOf(MaterialRow(multiplier = defaultMultiplier)) }
@@ -112,7 +113,7 @@ fun QuoteScreen(settings: PricingSettings? = null) {
     val motion = LocalMotion.current
 
     // Saved settings arrive a moment after the screen opens: they replace the defaults the maker has not touched.
-    LaunchedEffect(effective.hourlyRate) { if (!rateTyped) rate = effective.hourlyRate.toPlainString() }
+    LaunchedEffect(effective.hourlyRate) { if (!rateTyped) rate = decimalText(effective.hourlyRate) }
     LaunchedEffect(defaultMultiplier) {
         rows.forEachIndexed { i, r -> if (r.name == null && r.cost.isBlank()) rows[i] = r.copy(multiplier = defaultMultiplier) }
     }
@@ -134,7 +135,7 @@ fun QuoteScreen(settings: PricingSettings? = null) {
         rows.addAll(typed)
         appliedUid = uid
         appliedName = name
-        appliedSummary = "${formatDuration(e.totalSeconds)} · ${formatGrams(e.grams)} de fio"
+        appliedSummary = "${formatDuration(e.totalSeconds)} · ${formatGrams(e.shownGrams)} de fio"
         appliedTime = formatDuration(e.totalSeconds)
         level = QuoteLevel.MAIN
         toast("Orçamento preenchido pela receita 🧶")
@@ -286,8 +287,9 @@ private fun QuoteForm(
                     val cost = Filled(row.cost, row.calcCost)
                     val multiplier = Filled(row.multiplier, row.calcMultiplier)
                     if (cost.source == Source.OVERRIDDEN || multiplier.source == Source.OVERRIDDEN) {
-                        if (cost.source == Source.OVERRIDDEN) SourceNote("Custo", cost) { rows[index] = rows[index].copy(cost = it) }
-                        if (multiplier.source == Source.OVERRIDDEN) SourceNote("Multiplicador", multiplier) { rows[index] = rows[index].copy(multiplier = it) }
+                        // One note per field, so the one still calculated keeps saying so.
+                        SourceNote("Custo", cost) { rows[index] = rows[index].copy(cost = it) }
+                        SourceNote("Multiplicador", multiplier) { rows[index] = rows[index].copy(multiplier = it) }
                     } else {
                         SourceNote("Custo e multiplicador", cost, ending = "os") {}
                     }

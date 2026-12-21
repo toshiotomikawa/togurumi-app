@@ -4,6 +4,7 @@ import androidx.room.withTransaction
 import com.togurumi.orcamento.estimate.EstimateSettings
 import com.togurumi.orcamento.estimate.ExtraItem
 import com.togurumi.orcamento.estimate.PartSetup
+import com.togurumi.orcamento.estimate.SampleRef
 import com.togurumi.orcamento.estimate.StitchSample
 import com.togurumi.orcamento.library.RecipeDatabase
 import com.togurumi.orcamento.pricing.PricingSettings
@@ -75,6 +76,11 @@ class CostingStore(private val db: RecipeDatabase) {
 
     val yarns: Flow<List<YarnRow>> = dao.yarns()
     val samples: Flow<List<StitchSample>> = dao.samples().map { rows -> rows.mapNotNull { runCatching { it.toSample() }.getOrNull() } }
+
+    /** Saved samples that no longer read: the estimate refuses to fall back to an older sample in their place. */
+    val unreadableSamples: Flow<List<SampleRef>> = dao.samples().map { rows ->
+        rows.filter { runCatching { it.toSample() }.isFailure }.map { SampleRef(it.stitch, it.yarnId, it.takenAt, it.id) }
+    }
     val settings: Flow<AppSettings> = dao.settings().map { it.toSettings() }
 
     fun costing(uid: String): Flow<RecipeCosting> {

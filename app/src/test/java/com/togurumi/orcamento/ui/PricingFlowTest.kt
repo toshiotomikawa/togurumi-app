@@ -168,7 +168,7 @@ class PricingFlowTest {
         waitFor("Usar no orçamento")
         tap("Adicionar material")
         // Blank cost: never a free material.
-        waitFor("Falta o custo de: Material")
+        waitFor("o custo de: Material")
         compose.onAllNodesWithText("Usar no orçamento").assertCountEquals(0)
         field("Material").performTextInput("Olhos de segurança")
         field("Custo unitário (R$)").performTextInput("0,75")
